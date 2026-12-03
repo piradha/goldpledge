@@ -184,11 +184,24 @@ export default function PledgeDetailPage() {
         );
     }
 
+    const hasSettlement = (payments || []).some(p => p.paymentType === 'Settlement');
+    const isClosed = pledge.status === 'CLOSED' || hasSettlement;
     const { interestDue: grossInterestAccrued, rate } = calculateInterest(pledge, scheme, new Date(), payments || []);
-    const interestPaid = pledge.interestPaid || 0;
-    const currentInterestDue = Math.max(0, grossInterestAccrued - interestPaid);
-    const outstandingPrincipal = pledge.loanAmount - pledge.paidAmount;
+    const totalPaymentsInterestPaid = (payments || [])
+        .filter(p => p.paymentType === 'Interest' || p.paymentType === 'Settlement')
+        .reduce((sum, p) => {
+            if (p.paymentType === 'Interest') return sum + (Number(p.amount) || 0);
+            if (p.paymentType === 'Settlement') {
+                return sum + Math.max(0, (Number(p.amount) || 0) - (Number(pledge.loanAmount) || 0));
+            }
+            return sum;
+        }, 0);
+    const interestPaid = Math.max(Number(pledge.interestPaid) || 0, totalPaymentsInterestPaid);
+    const paidPrincipal = isClosed ? (Number(pledge.loanAmount) || Number(pledge.paidAmount) || 0) : (Number(pledge.paidAmount) || 0);
+    const currentInterestDue = isClosed ? 0 : Math.max(0, grossInterestAccrued - interestPaid);
+    const outstandingPrincipal = isClosed ? 0 : Math.max(0, (Number(pledge.loanAmount) || 0) - paidPrincipal);
     const totalOutstanding = outstandingPrincipal + currentInterestDue;
+    const displayGrossInterest = isClosed ? interestPaid : grossInterestAccrued;
 
     const repledgeMatch = pledge.notes?.match(/Repledge of ([\w-]+)/);
     const originalPledgeId = repledgeMatch ? repledgeMatch[1] : null;
@@ -201,10 +214,10 @@ export default function PledgeDetailPage() {
                     <Link href="/pledges"><ArrowLeft /></Link>
                 </Button>
                 <h1 className="text-2xl font-bold">Pledge Details</h1>
-                <Badge variant={pledge.status === 'OVERDUE' ? 'destructive' : pledge.status === 'CLOSED' ? 'outline' : 'secondary'}
-                    className={cn('text-base', pledge.status === 'ACTIVE' && 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/20')}
+                <Badge variant={isClosed ? 'outline' : pledge.status === 'OVERDUE' ? 'destructive' : 'secondary'}
+                    className={cn('text-base', !isClosed && pledge.status === 'ACTIVE' && 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/20')}
                 >
-                    {pledge.status}
+                    {isClosed ? 'CLOSED' : pledge.status}
                 </Badge>
                 <Button asChild variant="outline" size="icon" className="ml-auto">
                     <Link href={`/print/pledge/${pledgeId}`} target="_blank">
@@ -234,11 +247,11 @@ export default function PledgeDetailPage() {
                                 </div>
                                 <div className="space-y-1">
                                     <p className="text-muted-foreground">Principal Paid</p>
-                                    <p className="font-semibold text-lg text-green-500">₹{(Number(pledge.paidAmount) || 0).toLocaleString('en-IN')}</p>
+                                    <p className="font-semibold text-lg text-green-500">₹{paidPrincipal.toLocaleString('en-IN')}</p>
                                 </div>
                                 <div className="space-y-1">
                                     <p className="text-muted-foreground">Interest Accrued</p>
-                                    <p className="font-semibold text-lg text-amber-500">₹{Math.round(grossInterestAccrued).toLocaleString('en-IN')}</p>
+                                    <p className="font-semibold text-lg text-amber-500">₹{Math.round(displayGrossInterest).toLocaleString('en-IN')}</p>
                                 </div>
                                 <div className="space-y-1">
                                     <p className="text-muted-foreground">Interest Paid</p>
@@ -261,7 +274,7 @@ export default function PledgeDetailPage() {
                     <Card>
                         <CardHeader className="flex flex-row items-center justify-between">
                             <CardTitle>Payment History</CardTitle>
-                            {pledge.status !== 'CLOSED' && (
+                            {!isClosed && (
                                 <Button asChild size="sm" variant="outline">
                                     <Link href={`/pledges/${pledge.id}/make-payment`}>
                                         Make Payment
@@ -339,20 +352,20 @@ export default function PledgeDetailPage() {
                             <div className="flex justify-between">
                                 <span className="text-muted-foreground">Scheme Name:</span>
 
-                                <TooltipProvider>
-                                    <Tooltip>
-                                        <TooltipTrigger asChild>
-                                            <span className="cursor-pointer text-primary underline underline-offset-2">
-                                                {pledge.schemeName}
-                                            </span>
-                                        </TooltipTrigger>
+                                {!isClosed && scheme?.interestTiers?.length ? (
+                                    <TooltipProvider>
+                                        <Tooltip>
+                                            <TooltipTrigger asChild>
+                                                <span className="cursor-pointer text-primary underline underline-offset-2">
+                                                    {pledge.schemeName}
+                                                </span>
+                                            </TooltipTrigger>
 
-                                        <TooltipContent className="p-3 w-56">
-                                            <div className="space-y-1">
-                                                <div className="font-semibold mb-2">Interest Tiers</div>
+                                            <TooltipContent className="p-3 w-56">
+                                                <div className="space-y-1">
+                                                    <div className="font-semibold mb-2">Interest Tiers</div>
 
-                                                {scheme?.interestTiers?.length ? (
-                                                    [...scheme.interestTiers]
+                                                    {[...scheme.interestTiers]
                                                         .sort((a, b) => a.duration - b.duration)
                                                         .map((tier, index) => (
                                                             <div
@@ -362,26 +375,26 @@ export default function PledgeDetailPage() {
                                                                 <span>Month {tier.duration}</span>
                                                                 <span>{tier.rate}%</span>
                                                             </div>
-                                                        ))
-                                                ) : (
-                                                    <div className="text-sm text-muted-foreground">
-                                                        No interest tiers configured
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </TooltipContent>
-                                    </Tooltip>
-                                </TooltipProvider>
+                                                        ))}
+                                                </div>
+                                            </TooltipContent>
+                                        </Tooltip>
+                                    </TooltipProvider>
+                                ) : (
+                                    <span>{pledge.schemeName}</span>
+                                )}
                             </div>
-                            <div className="flex justify-between">
-                                <span className="text-muted-foreground">
-                                    Current Interest:
-                                </span>
+                            {!isClosed && (
+                                <div className="flex justify-between">
+                                    <span className="text-muted-foreground">
+                                        Current Interest:
+                                    </span>
 
-                                <span className="font-semibold text-amber-600">
-                                    {rate}% P.M
-                                </span>
-                            </div>
+                                    <span className="font-semibold text-amber-600">
+                                        {rate}% P.M
+                                    </span>
+                                </div>
+                            )}
                             {pledge.documentCharges && pledge.documentCharges > 0 && (
                                 <div className="flex justify-between">
                                     <span className="text-muted-foreground">Document Charges:</span>
@@ -440,7 +453,7 @@ export default function PledgeDetailPage() {
                             </CardContent>
                         </Card>
                     )}
-                    {pledge.status !== 'CLOSED' && (
+                    {!isClosed && (
                         <Button asChild className="w-full">
                             <Link href={`/pledges/${pledge.id}/make-payment`}>Make Payment</Link>
                         </Button>

@@ -81,7 +81,7 @@ export function getApplicableInterestRate(
 }
 
 /**
- * Calculates simple interest due on a pledge, accounting for partial payments.
+ * Calculates simple interest due on a pledge, accounting for partial payments and previously paid interest.
  */
 export function calculateInterest(
   pledge: Pledge,
@@ -89,7 +89,8 @@ export function calculateInterest(
   evaluationDate: Date = new Date(),
   payments: Payment[] = []
 ): { interestDue: number; monthsPassed: number; breakdown: InterestBreakdownItem[]; rate: number } {
-  if (!pledge.createdAt || pledge.status === 'CLOSED') {
+  const hasSettlement = (payments || []).some(p => p.paymentType === 'Settlement');
+  if (!pledge.createdAt || pledge.status === 'CLOSED' || hasSettlement) {
     return { interestDue: 0, monthsPassed: 0, breakdown: [], rate: 0 };
   }
 
@@ -99,88 +100,82 @@ export function calculateInterest(
   const evaluation = new Date(evaluationDate);
   evaluation.setHours(0, 0, 0, 0);
 
-  const partialPayments = payments
-    .filter(p => p.paymentType === 'Partial')
+  const totalMonthsPassed = calculateCalendarMonthsPassed(startDate, evaluation);
+  const isAdvanceInterest = scheme?.advanceInterest ?? pledge.advanceInterest ?? true;
+
+  // Calculate current outstanding principal
+  const outstandingPrincipal = Math.max(0, (Number(pledge.loanAmount) || 0) - (Number(pledge.paidAmount) || 0));
+
+  // Get current applicable rate
+  const currentRate = getApplicableInterestRate(pledge, scheme || undefined, Math.max(1, totalMonthsPassed));
+
+  // Determine total interest paid so far
+  const totalInterestPaid = Math.max(
+    Number(pledge.interestPaid) || 0,
+    payments.filter(p => p.paymentType === 'Interest').reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+  );
+
+  // Calculate how many months of interest have been paid
+  const interestPayments = payments
+    .filter(p => p.paymentType === 'Interest')
     .sort((a, b) => new Date(a.paymentDate).getTime() - new Date(b.paymentDate).getTime());
 
-  if (partialPayments.length > 0) {
-    const lastPartial = partialPayments[partialPayments.length - 1];
-    const lastPartialDate = new Date(lastPartial.paymentDate);
-    lastPartialDate.setHours(0, 0, 0, 0);
+  let monthsPaid = 0;
+  if (interestPayments.length > 0) {
+    for (const p of interestPayments) {
+      // Find principal active before this payment
+      const partialsBefore = payments.filter(
+        pt => pt.paymentType === 'Partial' && new Date(pt.paymentDate).getTime() < new Date(p.paymentDate).getTime()
+      );
+      const principalPaidBefore = partialsBefore.reduce((sum, pt) => sum + (Number(pt.amount) || 0), 0);
+      const principalAtPayment = Math.max(0, (Number(pledge.loanAmount) || 0) - principalPaidBefore);
+      const rateAtPayment = getApplicableInterestRate(pledge, scheme || undefined, Math.max(1, monthsPaid + 1));
+      const oneMonthInt = principalAtPayment * (rateAtPayment / 100);
 
-    const interestPaidBeforeOrAtLastPartial = payments
-      .filter(p => {
-        if (p.paymentType !== 'Interest') return false;
-        const pDate = new Date(p.paymentDate);
-        pDate.setHours(0, 0, 0, 0);
-        return pDate.getTime() <= lastPartialDate.getTime();
-      })
-      .reduce((sum, p) => sum + p.amount, 0);
+      if (oneMonthInt > 0) {
+        monthsPaid += Math.max(1, Math.round(Number(p.amount) / oneMonthInt));
+      }
+    }
+  } else if (totalInterestPaid > 0) {
+    const basePrincipal = outstandingPrincipal > 0 ? outstandingPrincipal : (Number(pledge.loanAmount) || 0);
+    const oneMonthInt = basePrincipal * (currentRate / 100);
+    if (oneMonthInt > 0) {
+      monthsPaid = Math.max(1, Math.round(totalInterestPaid / oneMonthInt));
+    }
+  }
 
-    const monthsPassedSincePayment = calculateCalendarMonthsPassed(lastPartialDate, evaluation);
-    const outstandingPrincipal = pledge.loanAmount - pledge.paidAmount;
+  // First unpaid billable month:
+  // If Month 1 was advance interest, Month 1 was paid at inception.
+  // Billable paid months start from Month 2, so the first unpaid month is:
+  const startMonthIndex = (isAdvanceInterest ? 1 : 0) + monthsPaid + 1;
 
-    let interestAccruedSincePayment = 0;
-    const totalMonthsPassed = calculateCalendarMonthsPassed(startDate, evaluation);
-    const startMonthIndex = Math.max(1, totalMonthsPassed - monthsPassedSincePayment + 1);
-    const breakdown: InterestBreakdownItem[] = [];
+  const breakdown: InterestBreakdownItem[] = [];
+  let unpaidInterestAccrued = 0;
 
-    const currentRate = getApplicableInterestRate(pledge, scheme || undefined, Math.max(1, totalMonthsPassed));
-
+  if (startMonthIndex <= totalMonthsPassed) {
     for (let m = startMonthIndex; m <= totalMonthsPassed; m++) {
-      const monthlyInterest = outstandingPrincipal * (currentRate / 100);
+      // Apply the current month's interest rate to all outstanding unpaid months
+      const monthRate = currentRate;
+      const monthlyInterest = parseFloat((outstandingPrincipal * (monthRate / 100)).toFixed(2));
 
-      interestAccruedSincePayment += monthlyInterest;
+      unpaidInterestAccrued += monthlyInterest;
 
       breakdown.push({
         monthIndex: m,
-        rate: currentRate,
+        rate: monthRate,
         principal: outstandingPrincipal,
         interestAccrued: monthlyInterest
       });
     }
-
-    const totalInterest = interestPaidBeforeOrAtLastPartial + interestAccruedSincePayment;
-
-    return {
-      interestDue: Math.max(0, totalInterest),
-      monthsPassed: totalMonthsPassed,
-      breakdown,
-      rate: currentRate
-    };
   }
 
-  // Fallback calculation without partial payments
-  const monthsPassed = calculateCalendarMonthsPassed(startDate, evaluation);
-
-  // Month 1 was paid in advance at creation. Billable months start from Month 2.
-  const billableMonths = Math.max(0, monthsPassed - 1);
-
-  const outstandingPrincipal = pledge.loanAmount - pledge.paidAmount;
-  let totalInterest = 0;
-  const breakdown: InterestBreakdownItem[] = [];
-  const currentRate = getApplicableInterestRate(pledge, scheme || undefined, Math.max(1, monthsPassed));
-
-  if (billableMonths === 0) {
-    return { interestDue: 0, monthsPassed, breakdown: [], rate: currentRate };
-  }
-
-  for (let m = 2; m <= monthsPassed; m++) {
-    const monthlyInterest = outstandingPrincipal * (currentRate / 100);
-
-    totalInterest += monthlyInterest;
-
-    breakdown.push({
-      monthIndex: m,
-      rate: currentRate,
-      principal: outstandingPrincipal,
-      interestAccrued: monthlyInterest
-    });
-  }
+  // Total interest includes the interest that was already paid plus whatever is currently unpaid.
+  // When callers do `gross - interestPaid`, they get exactly `unpaidInterestAccrued`!
+  const totalInterest = parseFloat((totalInterestPaid + unpaidInterestAccrued).toFixed(2));
 
   return {
     interestDue: Math.max(0, totalInterest),
-    monthsPassed,
+    monthsPassed: totalMonthsPassed,
     breakdown,
     rate: currentRate
   };

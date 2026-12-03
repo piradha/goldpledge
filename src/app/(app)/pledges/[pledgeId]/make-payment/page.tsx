@@ -7,7 +7,7 @@ import { Pledge, Payment, Customer, UserProfile, Shop , Scheme} from '@/lib/type
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { doc, query, where, collection } from 'firebase/firestore';
 import { Skeleton } from '@/components/ui/skeleton';
-import { calculateInterest } from '@/lib/interest';
+import { calculateInterest, InterestBreakdownItem } from '@/lib/interest';
 import { ArrowLeft, CheckCircle, Printer, Loader2, Search, Banknote, Scale, History, ReceiptText, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
@@ -416,7 +416,7 @@ export default function MakePaymentPage() {
   const adjustment = form.watch('adjustment');
   const selectedPaymentDate = form.watch('paymentDate');
   
-  const { grossInterestAccrued, currentInterestDue, totalDueForSettlement, outstandingPrincipal, interestPaid, monthsPassed, durationText, lastPartialDateText, breakdown, rate, isAdvanceInterest } = useMemo(() => {
+  const { grossInterestAccrued, currentInterestDue, totalDueForSettlement, outstandingPrincipal, interestPaid, monthsPassed, durationText, lastPartialDateText, breakdown, unpaidBreakdown, rate, isAdvanceInterest, isClosed } = useMemo(() => {
     if (!pledge) return { 
       grossInterestAccrued: 0, 
       currentInterestDue: 0, 
@@ -427,15 +427,78 @@ export default function MakePaymentPage() {
       durationText: '',
       lastPartialDateText: null,
       breakdown: [],
+      unpaidBreakdown: [],
       rate: 0,
-      isAdvanceInterest: false
+      isAdvanceInterest: false,
+      isClosed: false
     };
 
+    const hasSettlement = (payments || []).some(p => p.paymentType === 'Settlement');
+    const isClosed = pledge.status === 'CLOSED' || hasSettlement;
+
+    if (isClosed) {
+      const totalPaymentsInterestPaid = (payments || [])
+        .filter(p => p.paymentType === 'Interest' || p.paymentType === 'Settlement')
+        .reduce((sum, p) => {
+          if (p.paymentType === 'Interest') return sum + (Number(p.amount) || 0);
+          if (p.paymentType === 'Settlement') {
+            const interestComp = Math.max(0, (Number(p.amount) || 0) - (Number(pledge.loanAmount) || 0));
+            return sum + interestComp;
+          }
+          return sum;
+        }, 0);
+      const paid = Math.max(Number(pledge.interestPaid) || 0, totalPaymentsInterestPaid);
+
+      return {
+        grossInterestAccrued: paid,
+        currentInterestDue: 0,
+        totalDueForSettlement: 0,
+        outstandingPrincipal: 0,
+        interestPaid: paid,
+        monthsPassed: 0,
+        durationText: 'Settled',
+        lastPartialDateText: null,
+        breakdown: [],
+        unpaidBreakdown: [],
+        rate: 0,
+        isAdvanceInterest: false,
+        isClosed: true
+      };
+    }
+
     const { interestDue: gross, monthsPassed, breakdown,rate } = calculateInterest(pledge,scheme, selectedPaymentDate || new Date(), payments || []);
-    const paid = Number(pledge.interestPaid) || 0;
+    const totalPaymentsInterestPaid = (payments || [])
+      .filter(p => p.paymentType === 'Interest')
+      .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const paid = Math.max(Number(pledge.interestPaid) || 0, totalPaymentsInterestPaid);
     const due = Math.max(0, gross - paid);
     const outstanding = (Number(pledge.loanAmount) || 0) - (Number(pledge.paidAmount) || 0);
     const total = outstanding + due;
+
+    // Filter breakdown to only show UNPAID month(s) of interest
+    let unpaidBreakdown: InterestBreakdownItem[] = [];
+    if (breakdown && breakdown.length > 0 && due > 0) {
+      const totalBreakdownAccrued = breakdown.reduce((sum, item) => sum + item.interestAccrued, 0);
+      let alreadyPaidAmount = Math.max(0, totalBreakdownAccrued - due);
+
+      for (const item of breakdown) {
+        if (alreadyPaidAmount >= item.interestAccrued - 0.01) {
+          // This month's interest has already been paid in full
+          alreadyPaidAmount -= item.interestAccrued;
+        } else if (alreadyPaidAmount > 0) {
+          // This month was partially paid
+          const unpaidForMonth = item.interestAccrued - alreadyPaidAmount;
+          alreadyPaidAmount = 0;
+          unpaidBreakdown.push({
+            ...item,
+            interestAccrued: unpaidForMonth,
+          });
+        } else {
+          // Entire month is unpaid
+          unpaidBreakdown.push(item);
+        }
+      }
+    }
 
     // Calculate months and days duration
     let durationText = '';
@@ -486,8 +549,10 @@ export default function MakePaymentPage() {
       durationText,
       lastPartialDateText,
       breakdown,
+      unpaidBreakdown,
       rate,
-      isAdvanceInterest
+      isAdvanceInterest,
+      isClosed: false
     };
   }, [pledge,scheme, selectedPaymentDate, payments]);
 
@@ -729,7 +794,9 @@ export default function MakePaymentPage() {
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Principal Paid:</span>
                 <div className="text-right">
-                  <span className="font-medium text-green-500">₹{formatCurrency(pledge.paidAmount)}</span>
+                  <span className="font-medium text-green-500">
+                    ₹{formatCurrency(isClosed ? (Number(pledge.loanAmount) || Number(pledge.paidAmount) || 0) : pledge.paidAmount)}
+                  </span>
                   {partialPaymentsWithBalance.length > 0 && (
                     <span className="text-xs text-muted-foreground ml-1.5 font-normal">
                       ({partialPaymentsWithBalance.length} payment{partialPaymentsWithBalance.length === 1 ? '' : 's'})
@@ -739,7 +806,7 @@ export default function MakePaymentPage() {
               </div>
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Outstanding Principal:</span>
-                <span className="font-medium">₹{formatCurrency(outstandingPrincipal)}</span>
+                <span className="font-medium">₹{formatCurrency(isClosed ? 0 : outstandingPrincipal)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Loan Date:</span>
@@ -750,20 +817,20 @@ export default function MakePaymentPage() {
                <div className="flex justify-between">
     <span className="text-muted-foreground">Scheme Name:</span>
 
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="cursor-pointer text-primary underline underline-offset-2">
-            {pledge.schemeName}
-          </span>
-        </TooltipTrigger>
+    {!isClosed && scheme?.interestTiers?.length ? (
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="cursor-pointer text-primary underline underline-offset-2">
+              {pledge.schemeName}
+            </span>
+          </TooltipTrigger>
 
-        <TooltipContent className="p-3 w-56">
-          <div className="space-y-1">
-            <div className="font-semibold mb-2">Interest Tiers</div>
+          <TooltipContent className="p-3 w-56">
+            <div className="space-y-1">
+              <div className="font-semibold mb-2">Interest Tiers</div>
 
-            {scheme?.interestTiers?.length ? (
-              [...scheme.interestTiers]
+              {[...scheme.interestTiers]
                 .sort((a, b) => a.duration - b.duration)
                 .map((tier, index) => (
                   <div
@@ -773,30 +840,30 @@ export default function MakePaymentPage() {
                     <span>Month {tier.duration}</span>
                     <span>{tier.rate}%</span>
                   </div>
-                ))
-            ) : (
-              <div className="text-sm text-muted-foreground">
-                No interest tiers configured
-              </div>
-            )}
-          </div>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+                ))}
+            </div>
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    ) : (
+      <span>{pledge.schemeName}</span>
+    )}
   </div>
-  <div className="flex justify-between">
-    <span className="text-muted-foreground">
-      Current Interest:
-    </span>
+  {!isClosed && (
+    <div className="flex justify-between">
+      <span className="text-muted-foreground">
+        Current Interest:
+      </span>
 
-    <span className="font-semibold text-amber-600">
-      {rate}% P.M
-    </span>
-  </div>
+      <span className="font-semibold text-amber-600">
+        {rate}% P.M
+      </span>
+    </div>
+  )}
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Rate of Interest:</span>
                 <span className="font-medium">
-                  {pledge.interestTiers && pledge.interestTiers.length > 0 
+                  {!isClosed && pledge.interestTiers && pledge.interestTiers.length > 0 
                     ? `${pledge.interestRate}% p.m. (Tiered)` 
                     : `${pledge.interestRate}% p.m.`}
                 </span>
@@ -818,20 +885,27 @@ export default function MakePaymentPage() {
                 <div className="flex justify-between text-sm sm:text-base text-muted-foreground">
                   <span>Total Months Passed:</span>
                   <span className="font-medium">
-                    {lastPartialDateText 
-                      ? `${monthsPassed} months (since payment on ${lastPartialDateText})`
-                      : isAdvanceInterest
-                        ? `${monthsPassed} months (${Math.max(0, monthsPassed - 1)} billable)`
-                        : `${monthsPassed} months (${monthsPassed} billable)`}
+                    {isClosed
+                      ? 'Pledge Settled'
+                      : lastPartialDateText 
+                        ? `${monthsPassed} months (Partial payment on ${lastPartialDateText})`
+                        : isAdvanceInterest
+                          ? `${monthsPassed} months (${Math.max(0, monthsPassed - 1)} billable)`
+                          : `${monthsPassed} months (${monthsPassed} billable)`}
                   </span>
                 </div>
 
-                {breakdown && breakdown.length > 0 ? (
+                {isClosed ? (
+                  <div className="mt-2 p-2.5 rounded bg-green-500/10 border border-green-500/20 text-xs sm:text-sm text-green-600 dark:text-green-400 font-medium flex items-center gap-2">
+                    <CheckCircle className="h-4 w-4 shrink-0" />
+                    <span>This pledge has been fully settled and closed.</span>
+                  </div>
+                ) : unpaidBreakdown && unpaidBreakdown.length > 0 ? (
                   <div className="mt-2 space-y-1 bg-amber-50/50 dark:bg-amber-950/10 p-2 rounded border border-amber-100 dark:border-amber-900/50">
                     <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block mb-1">
                       Interest Breakdown (Month-wise):
                     </span>
-                    {breakdown.map((item, idx) => (
+                    {unpaidBreakdown.map((item, idx) => (
                       <div key={idx} className="flex justify-between text-xs sm:text-sm text-muted-foreground pl-2 border-l border-amber-200 dark:border-amber-800">
                         <span>
                           Month {item.monthIndex}: {item.rate}% of ₹{item.principal.toLocaleString('en-IN')}
@@ -841,6 +915,10 @@ export default function MakePaymentPage() {
                         </span>
                       </div>
                     ))}
+                  </div>
+                ) : currentInterestDue === 0 ? (
+                  <div className="mt-2 p-2 rounded bg-green-500/10 border border-green-500/20 text-xs sm:text-sm text-green-600 dark:text-green-400 font-medium">
+                    All accrued interest has been paid up to date.
                   </div>
                 ) : (
                   <>
@@ -889,13 +967,52 @@ export default function MakePaymentPage() {
           <RepledgeHistoryCard pledge={pledge} variant="compact" />
         </div>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Payment Details</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Form {...form}>
-              <form onSubmit={form.handleSubmit(handleSubmit, onInvalid)} className="space-y-4">
+        {isClosed ? (
+          <Card className="border-green-200 dark:border-green-900 bg-green-50/20 dark:bg-green-950/10">
+            <CardHeader className="text-center pb-2">
+              <div className="mx-auto w-12 h-12 rounded-full bg-green-100 dark:bg-green-900/50 flex items-center justify-center text-green-600 dark:text-green-400 mb-2">
+                <CheckCircle className="h-6 w-6" />
+              </div>
+              <CardTitle className="text-green-700 dark:text-green-400">Pledge Fully Settled</CardTitle>
+              <CardDescription>
+                This pledge is closed. All principal and interest have been settled in full.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4 pt-4">
+              <div className="p-4 rounded-lg bg-background border text-sm space-y-2.5">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Original Loan:</span>
+                  <span className="font-semibold">₹{formatCurrency(pledge.loanAmount)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Principal Settled:</span>
+                  <span className="font-semibold text-green-600">₹{formatCurrency(pledge.loanAmount)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Interest Settled:</span>
+                  <span className="font-semibold text-green-600">₹{formatCurrency(interestPaid)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Status:</span>
+                  <Badge variant="outline" className="bg-green-500/10 text-green-600 border-green-200">CLOSED</Badge>
+                </div>
+              </div>
+              <Button asChild variant="outline" className="w-full">
+                <Link href={`/pledges/${pledge.id}`}>
+                  <ArrowLeft className="mr-2 h-4 w-4" />
+                  View Pledge Details
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card>
+            <CardHeader>
+              <CardTitle>Payment Details</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <Form {...form}>
+                <form onSubmit={form.handleSubmit(handleSubmit, onInvalid)} className="space-y-4">
                 <FormField
                   control={form.control}
                   name="paymentDate"
@@ -1042,6 +1159,7 @@ export default function MakePaymentPage() {
             </Form>
           </CardContent>
         </Card>
+        )}
       </div>
 
       {/* Payment Records: Paid Interest & Partial Payments for this pledgeId */}

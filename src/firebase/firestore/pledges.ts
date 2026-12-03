@@ -243,8 +243,13 @@ export async function releasePledge(firestore: Firestore, pledgeId: string) {
         }
 
         const { interestDue } = calculateInterest(pledge, scheme, new Date(), payments);
+        const totalInterestPaid = Math.max(
+            Number(pledge.interestPaid) || 0,
+            (payments || []).filter(p => p.paymentType === 'Interest').reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+        );
+        const currentInterestDue = Math.max(0, interestDue - totalInterestPaid);
         const outstandingPrincipal = (Number(pledge.loanAmount) || 0) - (Number(pledge.paidAmount) || 0);
-        const totalOutstanding = outstandingPrincipal + interestDue;
+        const totalOutstanding = outstandingPrincipal + currentInterestDue;
 
         if (totalOutstanding > 0.1) { // Allow for small rounding differences
             throw new Error(`Cannot release pledge. Outstanding balance of ₹${totalOutstanding.toFixed(2)} remains.`);

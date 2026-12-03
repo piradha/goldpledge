@@ -116,4 +116,15 @@
       hsl(var(--background)) 20%
     );
   }
+
+  /* Hide scrollbar on sidebar while keeping scroll functionality */
+  [data-sidebar="content"],
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  [data-sidebar="content"]::-webkit-scrollbar,
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
 }

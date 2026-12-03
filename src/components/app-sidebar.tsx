@@ -8,6 +8,7 @@ import {
   SidebarMenu,
   SidebarMenuItem,
   SidebarMenuButton,
+  SidebarFooter,
 } from "@/components/ui/sidebar";
 import {
   Gem,
@@ -64,7 +65,7 @@ export default function AppSidebar() {
           <h1 className="text-xl font-semibold text-primary">PledgeVault</h1>
         </Link>
       </SidebarHeader>
-      <SidebarContent className="p-2">
+      <SidebarContent className="p-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
         <SidebarMenu>
           {navItems.map((item) => (
             <SidebarMenuItem key={item.href}>
@@ -86,7 +87,7 @@ export default function AppSidebar() {
           ))}
         </SidebarMenu>
       </SidebarContent>
-      <SidebarContent className="p-2 mt-auto">
+      <SidebarFooter className="p-2">
         <SidebarMenu>
           {isAdmin && adminNavItems.map((item) => (
             <SidebarMenuItem key={item.href}>
@@ -111,7 +112,7 @@ export default function AppSidebar() {
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
-      </SidebarContent>
+      </SidebarFooter>
     </>
   );
 }
