@@ -3,6 +3,7 @@
 import React from 'react';
 import { Pledge, Customer, Shop, Payment, Scheme } from '@/lib/types';
 import { calculateInterest } from '@/lib/interest';
+import { getDisplayReceiptNumber } from '@/lib/receipt-number';
 import Image from 'next/image';
 
 interface PaymentReceiptProps {
@@ -50,7 +51,7 @@ export const PaymentReceipt = React.forwardRef<HTMLDivElement, PaymentReceiptPro
 
             {/* Details */}
             <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-                <span className="font-medium">Receipt No:</span><span>{payment.id.slice(-6).toUpperCase()}</span>
+                <span className="font-medium">Receipt No:</span><span>{getDisplayReceiptNumber(payment)}</span>
                 <span className="font-medium">Payment Date:</span><span>{new Date(payment.paymentDate).toLocaleDateString('en-IN')}</span>
                 <span className="font-medium">Pledge ID:</span><span>{pledge.id}</span>
                 <span className="font-medium">Pledge Date:</span><span>{new Date(pledge.createdAt).toLocaleDateString('en-IN')}</span>

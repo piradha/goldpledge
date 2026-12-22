@@ -171,6 +171,10 @@
       "type": "object",
       "description": "Represents a payment made on a pledge.",
       "properties": {
+        "receiptNumber": {
+          "type": "string",
+          "description": "Unique sequential receipt number based on the first 3 characters of Pledge ID (e.g. ABC-001)."
+        },
         "pledgeId": {
           "type": "string",
           "description": "Reference to Pledge. (Relationship: Pledge 1:N Payment)"

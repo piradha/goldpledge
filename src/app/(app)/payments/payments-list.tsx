@@ -6,6 +6,7 @@ import { format, isWithinInterval, startOfDay, endOfDay, subDays, startOfMonth, 
 import { collection, query, where, doc, getDoc } from "firebase/firestore";
 import { useCollection, useFirebase, useMemoFirebase, useUser } from "@/firebase";
 import { Payment, Pledge, Customer, UserProfile } from "@/lib/types";
+import { getDisplayReceiptNumber } from "@/lib/receipt-number";
 import { cn } from "@/lib/utils";
 
 import { Badge } from "@/components/ui/badge";
@@ -84,6 +85,7 @@ function PaymentRowSkeleton() {
   return (
     <TableRow>
       <TableCell><Skeleton className="h-4 w-28" /></TableCell>
+      <TableCell><Skeleton className="h-5 w-20 rounded-md" /></TableCell>
       <TableCell><Skeleton className="h-6 w-20 rounded-md" /></TableCell>
       <TableCell>
         <div className="flex items-center gap-3">
@@ -297,6 +299,7 @@ export default function PaymentsList() {
       const term = searchTerm.trim().toLowerCase();
       result = result.filter(
         (p) =>
+          p.receiptNumber?.toLowerCase().includes(term) ||
           p.pledgeId?.toLowerCase().includes(term) ||
           p.customerName?.toLowerCase().includes(term) ||
           p.customerMobile?.toLowerCase().includes(term) ||
@@ -468,7 +471,7 @@ export default function PaymentsList() {
               <div className="relative w-full sm:w-64">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
-                  placeholder="Search pledge, customer, phone..."
+                  placeholder="Search receipt, pledge, customer, phone..."
                   className="pl-9 h-9"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
@@ -558,6 +561,7 @@ export default function PaymentsList() {
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="w-[160px]">Payment Date</TableHead>
+                  <TableHead className="w-[120px]">Receipt No</TableHead>
                   <TableHead className="w-[130px]">Pledge ID</TableHead>
                   <TableHead className="min-w-[220px]">Customer Detail</TableHead>
                   <TableHead className="w-[150px]">Payment Type</TableHead>
@@ -570,7 +574,7 @@ export default function PaymentsList() {
                   Array.from({ length: 6 }).map((_, i) => <PaymentRowSkeleton key={i} />)
                 ) : paginatedPayments.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={6} className="h-44 text-center">
+                    <TableCell colSpan={7} className="h-44 text-center">
                       <div className="flex flex-col items-center justify-center space-y-3">
                         <div className="rounded-full bg-muted p-3">
                           <Receipt className="h-6 w-6 text-muted-foreground" />
@@ -610,6 +614,13 @@ export default function PaymentsList() {
                             <span className="font-medium text-foreground">{date}</span>
                             <span className="text-xs text-muted-foreground">{time}</span>
                           </div>
+                        </TableCell>
+
+                        {/* Receipt No */}
+                        <TableCell>
+                          <span className="font-mono text-xs font-semibold text-foreground">
+                            {getDisplayReceiptNumber(payment)}
+                          </span>
                         </TableCell>
 
                         {/* Pledge ID */}

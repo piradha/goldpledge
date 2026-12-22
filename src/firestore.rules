@@ -64,7 +64,17 @@ service cloud.firestore {
     }
 
     match /counters/{counterName} {
-       allow read, write: if isSignedIn() && (isAdmin() || counterName.split('_')[1] == getUserShopId());
+       allow read, write: if isSignedIn() && (
+         isAdmin() ||
+         counterName.split('_')[1] == getUserShopId() ||
+         counterName.matches('receipt_.*')
+       );
+    }
+
+    match /receipt_numbers/{receiptNumber} {
+       allow read: if isSignedIn();
+       allow create: if isSignedIn() && !exists(/databases/$(database)/documents/receipt_numbers/$(receiptNumber));
+       allow update, delete: if isAdmin();
     }
   }
 }

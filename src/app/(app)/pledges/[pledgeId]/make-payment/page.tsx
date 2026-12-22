@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { doc, query, where, collection } from 'firebase/firestore';
 import { Skeleton } from '@/components/ui/skeleton';
 import { calculateInterest, InterestBreakdownItem } from '@/lib/interest';
+import { getDisplayReceiptNumber } from '@/lib/receipt-number';
 import { ArrowLeft, CheckCircle, Printer, Loader2, Search, Banknote, Scale, History, ReceiptText, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
@@ -114,7 +115,7 @@ function PaidInterestSection({
                   {p.paymentDate ? format(new Date(p.paymentDate), 'dd-MMM-yyyy') : '-'}
                 </TableCell>
                 <TableCell className="font-mono text-xs">
-                  {p.id.slice(-6).toUpperCase()}
+                  {getDisplayReceiptNumber(p)}
                 </TableCell>
                 <TableCell className="text-right font-semibold text-green-600 dark:text-green-400 whitespace-nowrap">
                   ₹{(Number(p.amount) || 0).toLocaleString('en-IN')}
@@ -209,7 +210,7 @@ function PartialPaymentsSection({
                   {p.paymentDate ? format(new Date(p.paymentDate), 'dd-MMM-yyyy') : '-'}
                 </TableCell>
                 <TableCell className="font-mono text-xs">
-                  {p.id.slice(-6).toUpperCase()}
+                  {getDisplayReceiptNumber(p)}
                 </TableCell>
                 <TableCell className="text-right font-semibold text-green-600 dark:text-green-400 whitespace-nowrap">
                   ₹{(Number(p.amount) || 0).toLocaleString('en-IN')}
@@ -1202,7 +1203,7 @@ export default function MakePaymentPage() {
                     </h4>
                     <p className="text-sm text-purple-700 dark:text-purple-400">
                       Settlement payment of ₹{formatCurrency(sp.amount)} recorded on{' '}
-                      {format(new Date(sp.paymentDate), 'dd-MMM-yyyy')} (Receipt #{sp.id.slice(-6).toUpperCase()})
+                      {format(new Date(sp.paymentDate), 'dd-MMM-yyyy')} (Receipt #{getDisplayReceiptNumber(sp)})
                     </p>
                   </div>
                 </div>

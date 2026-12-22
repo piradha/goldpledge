@@ -4,6 +4,12 @@
 import { Pledge, Payment, Shop, Scheme } from '@/lib/types';
 import { collection, Firestore, doc, runTransaction, getDocs, writeBatch, query, where, setDoc, getDoc, updateDoc } from 'firebase/firestore';
 import { calculateInterest } from '@/lib/interest';
+import {
+    extractReceiptPrefix,
+    generateNextReceiptInTransaction,
+    getNextSequenceFromExisting,
+    ReceiptTransactionStore,
+} from '@/lib/receipt-number';
 import { errorEmitter } from '../error-emitter';
 import { FirestorePermissionError } from '../errors';
 
@@ -138,8 +144,27 @@ export async function addPaymentAndUpdatePledge(
     paymentData: Omit<Payment, 'id' | 'pledgeId' | 'shopId'>,
     principalPayment: number
 ): Promise<string> {
-    const pledgeRef = doc(firestore, 'pledges', pledgeId);
+    const prefix = extractReceiptPrefix(pledgeId);
+    const normalizedPledgeId = pledgeId.trim();
+    const pledgeRef = doc(firestore, 'pledges', normalizedPledgeId);
     const paymentRef = doc(collection(firestore, 'payments'));
+    const counterRef = doc(firestore, 'counters', `receipt_${prefix}`);
+
+    // If the prefix counter has not been initialized yet, seed from any existing receipt numbers for this prefix.
+    let seedLastId = 0;
+    const counterSnap = await getDoc(counterRef);
+    if (!counterSnap.exists()) {
+        const existingPrefixQuery = query(
+            collection(firestore, 'payments'),
+            where('receiptNumber', '>=', `${prefix}-`),
+            where('receiptNumber', '<=', `${prefix}-\uf8ff`)
+        );
+        const existingPrefixSnap = await getDocs(existingPrefixQuery);
+        const existingReceipts = existingPrefixSnap.docs.map(
+            (d) => (d.data() as Payment).receiptNumber
+        );
+        seedLastId = getNextSequenceFromExisting(prefix, existingReceipts, 0) - 1;
+    }
 
     await runTransaction(firestore, async (transaction) => {
         const pledgeDoc = await transaction.get(pledgeRef);
@@ -187,29 +212,62 @@ export async function addPaymentAndUpdatePledge(
             }
         }
 
+        const nowIso = new Date().toISOString();
+        const receiptStore: ReceiptTransactionStore = {
+            getCounterLastId: async () => {
+                const counterDoc = await transaction.get(counterRef);
+                return counterDoc.exists() ? (Number(counterDoc.data().lastId) || 0) : 0;
+            },
+            hasReceiptLock: async (candidateReceipt: string) => {
+                const lockDoc = await transaction.get(doc(firestore, 'receipt_numbers', candidateReceipt));
+                return lockDoc.exists();
+            },
+            setCounterLastId: (targetPrefix: string, lastId: number) => {
+                transaction.set(
+                    counterRef,
+                    { lastId, prefix: targetPrefix, updatedAt: nowIso },
+                    { merge: true }
+                );
+            },
+            createReceiptLock: (candidateReceipt: string, metadata) => {
+                transaction.set(doc(firestore, 'receipt_numbers', candidateReceipt), metadata);
+            },
+        };
+
+        const { receiptNumber } = await generateNextReceiptInTransaction(receiptStore, {
+            pledgeId: normalizedPledgeId,
+            paymentId: paymentRef.id,
+            shopId: pledge.shopId,
+            seedLastId,
+            nowIso,
+        });
+
         if (Object.keys(updates).length > 0) {
             transaction.update(pledgeRef, updates);
         }
 
         const newPayment: Payment = {
             id: paymentRef.id,
-            pledgeId: pledgeId,
+            receiptNumber,
+            pledgeId: normalizedPledgeId,
             shopId: pledge.shopId,
             customerId: pledge.customerId,
             customerName: pledge.customerName,
             paymentType: paymentData.paymentType,
             amount: paymentAmount,
             adjustment: Number(paymentData.adjustment) || 0,
-            paymentDate: paymentData.paymentDate || new Date().toISOString(),
+            paymentDate: paymentData.paymentDate || nowIso,
         };
 
         transaction.set(paymentRef, newPayment);
     }).catch(error => {
-        errorEmitter.emit('permission-error', new FirestorePermissionError({
-            path: pledgeRef.path,
-            operation: 'update',
-            requestResourceData: { paidAmount: '...' }, // Can't easily get new paid amount here
-        }));
+        if (error?.code === 'permission-denied') {
+            errorEmitter.emit('permission-error', new FirestorePermissionError({
+                path: pledgeRef.path,
+                operation: 'update',
+                requestResourceData: { paidAmount: '...' },
+            }));
+        }
         throw error;
     });
 

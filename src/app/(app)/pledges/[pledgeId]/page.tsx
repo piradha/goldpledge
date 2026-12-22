@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { calculateInterest } from '@/lib/interest';
+import { getDisplayReceiptNumber } from '@/lib/receipt-number';
 import Image from 'next/image';
 import { ArrowLeft, Printer, Building2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -287,6 +288,7 @@ export default function PledgeDetailPage() {
                                 <TableHeader>
                                     <TableRow>
                                         <TableHead>Date</TableHead>
+                                        <TableHead>Receipt No</TableHead>
                                         <TableHead>Type</TableHead>
                                         <TableHead className="text-right">Amount</TableHead>
                                         <TableHead className="text-center w-16">Receipt</TableHead>
@@ -297,6 +299,7 @@ export default function PledgeDetailPage() {
                                         payments.map(payment => (
                                             <TableRow key={payment.id}>
                                                 <TableCell>{new Date(payment.paymentDate).toLocaleDateString('en-IN')}</TableCell>
+                                                <TableCell className="font-mono text-xs">{getDisplayReceiptNumber(payment)}</TableCell>
                                                 <TableCell>
                                                     <Badge variant={payment.paymentType === 'Settlement' ? 'default' : payment.paymentType === 'Partial' ? 'secondary' : 'outline'}>
                                                         {payment.paymentType}
@@ -315,7 +318,7 @@ export default function PledgeDetailPage() {
                                         ))
                                     ) : (
                                         <TableRow>
-                                            <TableCell colSpan={4} className="text-center text-muted-foreground">No payments recorded yet.</TableCell>
+                                            <TableCell colSpan={5} className="text-center text-muted-foreground">No payments recorded yet.</TableCell>
                                         </TableRow>
                                     )}
                                 </TableBody>

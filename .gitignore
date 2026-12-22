@@ -43,5 +43,7 @@ next-env.d.ts
 # firebase
 firebase-debug.log
 firestore-debug.log
+scripts/backups/
+service-account.json
 
 #ve

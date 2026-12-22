@@ -129,6 +129,7 @@ export type BankPledgeGroup = {
 
 export type Payment = {
     id: string;
+    receiptNumber?: string; // Formatted as [PLEDGE_PREFIX]-[SEQ], e.g., ABC-001
     shopId: string;
     pledgeId: string;
     customerId?: string;
