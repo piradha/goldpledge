@@ -173,7 +173,7 @@
       "properties": {
         "receiptNumber": {
           "type": "string",
-          "description": "Unique sequential receipt number based on the first 3 characters of Pledge ID (e.g. ABC-001)."
+          "description": "Unique sequential receipt number based on the first 3 characters of Pledge ID (e.g. ABC-1)."
         },
         "pledgeId": {
           "type": "string",

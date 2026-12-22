@@ -164,10 +164,10 @@ test('Scenarios 1-4: Sequential receipt numbers per 3-character Pledge ID prefix
     amount: 250,
   });
 
-  assert.equal(r1, 'ABC-001');
-  assert.equal(r2, 'ABC-002');
-  assert.equal(r3, 'XYZ-001');
-  assert.equal(r4, 'ABC-003');
+  assert.equal(r1, 'ABC-1');
+  assert.equal(r2, 'ABC-2');
+  assert.equal(r3, 'XYZ-1');
+  assert.equal(r4, 'ABC-3');
 
   const r5 = await db.createPaymentConcurrently({
     paymentId: 'pay-5',
@@ -182,26 +182,26 @@ test('Scenarios 1-4: Sequential receipt numbers per 3-character Pledge ID prefix
     amount: 400,
   });
 
-  assert.equal(r5, 'XYZ-002');
-  assert.equal(r6, 'DEF-001');
+  assert.equal(r5, 'XYZ-2');
+  assert.equal(r6, 'DEF-1');
 });
 
-test('Formats running sequences with 3-digit minimum padding and scales past 999', () => {
-  assert.equal(formatReceiptNumber('abc', 1), 'ABC-001');
-  assert.equal(formatReceiptNumber('ABC', 42), 'ABC-042');
+test('Formats running sequences without leading zeros and scales past 999', () => {
+  assert.equal(formatReceiptNumber('abc', 1), 'ABC-1');
+  assert.equal(formatReceiptNumber('ABC', 42), 'ABC-42');
   assert.equal(formatReceiptNumber('ABC', 999), 'ABC-999');
   assert.equal(formatReceiptNumber('ABC', 1000), 'ABC-1000');
-  assert.equal(formatReceiptNumber('TEP', 12), 'TEP-012');
+  assert.equal(formatReceiptNumber('TEP', 12), 'TEP-12');
 });
 
 test('Continues sequence from last existing receipt number even when counter is uninitialized', () => {
   const next = getNextSequenceFromExisting(
     'ABC',
-    ['ABC-001', 'ABC-002', 'XYZ-010', 'ABC-005', 'legacy-id'],
+    ['ABC-1', 'ABC-002', 'XYZ-10', 'ABC-5', 'legacy-id'],
     0
   );
   assert.equal(next, 6);
-  assert.equal(formatReceiptNumber('ABC', next), 'ABC-006');
+  assert.equal(formatReceiptNumber('ABC', next), 'ABC-6');
 });
 
 test('Scenario 5: Existing payment records are updated accurately, idempotently, and preserve relationships', () => {
@@ -252,11 +252,11 @@ test('Scenario 5: Existing payment records are updated accurately, idempotently,
   assert.equal(plan.orphanPledgeIds.length, 0);
 
   const byId = new Map(plan.updates.map((u) => [u.paymentId, u.newReceiptNumber]));
-  assert.equal(byId.get('p-old-1'), 'ABC-001');
-  assert.equal(byId.get('p-old-2'), 'ABC-002');
-  assert.equal(byId.get('p-old-3'), 'XYZ-001');
-  assert.equal(byId.get('p-old-5'), 'XYZ-002');
-  assert.equal(byId.get('p-old-4'), 'DEF-001');
+  assert.equal(byId.get('p-old-1'), 'ABC-1');
+  assert.equal(byId.get('p-old-2'), 'ABC-2');
+  assert.equal(byId.get('p-old-3'), 'XYZ-1');
+  assert.equal(byId.get('p-old-5'), 'XYZ-2');
+  assert.equal(byId.get('p-old-4'), 'DEF-1');
   assert.deepEqual(plan.prefixMaxSequences, { ABC: 2, XYZ: 2, DEF: 1 });
 
   // Simulate applying ONLY receiptNumber to existing records (preserving all other fields)
@@ -276,26 +276,26 @@ test('Scenario 5: Existing payment records are updated accurately, idempotently,
 
 test('Scenario 6: Duplicate validation detects duplicates and migration resolves existing duplicate receipt numbers', () => {
   const dupCheck = validateNoDuplicateReceiptNumbers([
-    { id: 'p1', receiptNumber: 'ABC-001' },
-    { id: 'p2', receiptNumber: 'ABC-002' },
-    { id: 'p3', receiptNumber: 'abc-001' },
+    { id: 'p1', receiptNumber: 'ABC-1' },
+    { id: 'p2', receiptNumber: 'ABC-2' },
+    { id: 'p3', receiptNumber: 'abc-1' },
   ]);
 
   assert.equal(dupCheck.valid, false);
   assert.deepEqual(dupCheck.duplicates, [
-    { receiptNumber: 'ABC-001', paymentIds: ['p1', 'p3'] },
+    { receiptNumber: 'ABC-1', paymentIds: ['p1', 'p3'] },
   ]);
 
   // Migration resolves pre-existing duplicate receipt numbers without creating duplicates
   const repairPlan = planPaymentReceiptMigration([
-    { id: 'p1', pledgeId: 'ABC12345', paymentDate: '2026-01-01T10:00:00Z', receiptNumber: 'ABC-001' },
-    { id: 'p2', pledgeId: 'ABC12346', paymentDate: '2026-01-02T10:00:00Z', receiptNumber: 'ABC-001' },
+    { id: 'p1', pledgeId: 'ABC12345', paymentDate: '2026-01-01T10:00:00Z', receiptNumber: 'ABC-1' },
+    { id: 'p2', pledgeId: 'ABC12346', paymentDate: '2026-01-02T10:00:00Z', receiptNumber: 'ABC-1' },
   ]);
 
   assert.equal(repairPlan.alreadyValidCount, 1);
   assert.equal(repairPlan.updates.length, 1);
   assert.equal(repairPlan.updates[0].paymentId, 'p2');
-  assert.equal(repairPlan.updates[0].newReceiptNumber, 'ABC-002');
+  assert.equal(repairPlan.updates[0].newReceiptNumber, 'ABC-2');
   assert.equal(validateNoDuplicateReceiptNumbers(repairPlan.allFinalReceipts).valid, true);
 });
 
@@ -333,11 +333,11 @@ test('Scenario 7: Concurrent payment creation produces unique sequential receipt
   const abcReceipts = allPayments
     .filter((p) => p.receiptNumber.startsWith('ABC-'))
     .map((p) => p.receiptNumber)
-    .sort();
+    .sort((a, b) => Number(a.split('-')[1]) - Number(b.split('-')[1]));
   const xyzReceipts = allPayments
     .filter((p) => p.receiptNumber.startsWith('XYZ-'))
     .map((p) => p.receiptNumber)
-    .sort();
+    .sort((a, b) => Number(a.split('-')[1]) - Number(b.split('-')[1]));
 
   assert.deepEqual(
     abcReceipts,
@@ -391,20 +391,53 @@ test('Scenario 8: Null or invalid Pledge IDs are rejected on creation and safely
   );
   assert.equal(plan.updates.length, 1);
   assert.equal(plan.updates[0].paymentId, 'p-valid');
-  assert.equal(plan.updates[0].newReceiptNumber, 'ABC-001');
+  assert.equal(plan.updates[0].newReceiptNumber, 'ABC-1');
+});
+
+test('Migration assigns unique unpadded sequences per prefix across multiple pledges and normalizes padded receipts', () => {
+  const plan = planPaymentReceiptMigration([
+    { id: 'hzy8iMMhd5wBlULHbN8U', pledgeId: 'PSP-1251', paymentDate: '2026-01-01T10:00:00Z' },
+    { id: 'PNyqi1hFs6IyDjFCWuTl', pledgeId: 'PSP-1251', paymentDate: '2026-01-02T10:00:00Z' },
+    { id: 'atfBy3I0BHbuPI1pSGP5', pledgeId: 'TEP-2542', paymentDate: '2026-01-03T10:00:00Z' },
+    { id: 'jPgHrX24nGmMEedcFqJa', pledgeId: 'PSP-1460', paymentDate: '2026-01-04T10:00:00Z' },
+  ]);
+
+  assert.deepEqual(
+    plan.updates.map((u) => [u.paymentId, u.newReceiptNumber]),
+    [
+      ['hzy8iMMhd5wBlULHbN8U', 'PSP-1'],
+      ['PNyqi1hFs6IyDjFCWuTl', 'PSP-2'],
+      ['atfBy3I0BHbuPI1pSGP5', 'TEP-1'],
+      ['jPgHrX24nGmMEedcFqJa', 'PSP-3'],
+    ]
+  );
+
+  // Legacy zero-padded receipts are normalized to unpadded format
+  const normalizePlan = planPaymentReceiptMigration([
+    { id: 'p1', pledgeId: 'PSP-1251', paymentDate: '2026-01-01T10:00:00Z', receiptNumber: 'PSP-001' },
+    { id: 'p2', pledgeId: 'PSP-1460', paymentDate: '2026-01-02T10:00:00Z' },
+  ]);
+  assert.deepEqual(
+    normalizePlan.updates.map((u) => [u.paymentId, u.newReceiptNumber]),
+    [
+      ['p1', 'PSP-1'],
+      ['p2', 'PSP-2'],
+    ]
+  );
 });
 
 test('Displays new receiptNumber when available and falls back safely for legacy records', () => {
   assert.equal(
-    getDisplayReceiptNumber({ id: 'firestoreAutoId123456', receiptNumber: 'ABC-001' }),
-    'ABC-001'
+    getDisplayReceiptNumber({ id: 'firestoreAutoId123456', receiptNumber: 'ABC-1' }),
+    'ABC-1'
   );
   assert.equal(
     getDisplayReceiptNumber({ id: 'firestoreAutoId123456', receiptNumber: null }),
     '123456'
   );
+  assert.equal(parseReceiptNumber('ABC-1')?.sequence, 1);
   assert.equal(parseReceiptNumber('ABC-001')?.sequence, 1);
-  assert.equal(parseReceiptNumber('GP--012')?.prefix, 'GP-');
+  assert.equal(parseReceiptNumber('GP--12')?.prefix, 'GP-');
   assert.equal(parseReceiptNumber('invalid'), null);
-  assert.equal(new DuplicateReceiptNumberError('ABC-001').code, 'DUPLICATE_RECEIPT_NUMBER');
+  assert.equal(new DuplicateReceiptNumberError('ABC-1').code, 'DUPLICATE_RECEIPT_NUMBER');
 });

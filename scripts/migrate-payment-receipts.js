@@ -2,7 +2,7 @@
 /**
  * Idempotent Firestore Migration Script:
  * Updates existing `payments` documents with sequential `receiptNumber` values
- * formatted as `[First 3 Characters of Pledge ID]-[Running Number]` (e.g., ABC-001).
+ * formatted as `[First 3 Characters of Pledge ID]-[Running Number]` (e.g., ABC-1).
  *
  * Usage:
  *   Dry run (default, no writes):

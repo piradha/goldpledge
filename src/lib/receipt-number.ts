@@ -17,7 +17,7 @@ export class DuplicateReceiptNumberError extends Error {
 }
 
 const PREFIX_PATTERN = /^[A-Z0-9][A-Z0-9-]{2}$/;
-const RECEIPT_NUMBER_PATTERN = /^([A-Z0-9][A-Z0-9-]{2})-(\d{3,})$/;
+const RECEIPT_NUMBER_PATTERN = /^([A-Z0-9][A-Z0-9-]{2})-(\d+)$/;
 
 /**
  * Checks whether a Pledge ID is valid for extracting a 3-character receipt prefix.
@@ -65,7 +65,7 @@ export function extractReceiptPrefix(pledgeId: unknown): string {
 }
 
 /**
- * Formats a receipt number as `[PREFIX]-[RUNNING_NUMBER]` with at least 3 digits (e.g. ABC-001).
+ * Formats a receipt number as `[PREFIX]-[RUNNING_NUMBER]` without leading zeros (e.g. ABC-1).
  */
 export function formatReceiptNumber(prefix: string, sequence: number): string {
   const normalizedPrefix = prefix.trim().toUpperCase();
@@ -75,7 +75,7 @@ export function formatReceiptNumber(prefix: string, sequence: number): string {
   if (!Number.isInteger(sequence) || sequence < 1) {
     throw new Error(`Invalid receipt sequence number: ${sequence}`);
   }
-  return `${normalizedPrefix}-${String(sequence).padStart(3, '0')}`;
+  return `${normalizedPrefix}-${sequence}`;
 }
 
 /**
@@ -263,7 +263,8 @@ export function planPaymentReceiptMigration(
 
     if (parsedExisting && parsedExisting.prefix === expectedPrefix) {
       const canonical = formatReceiptNumber(parsedExisting.prefix, parsedExisting.sequence);
-      if (!usedReceipts.has(canonical)) {
+      const isCanonicalFormat = payment.receiptNumber?.trim().toUpperCase() === canonical;
+      if (isCanonicalFormat && !usedReceipts.has(canonical)) {
         usedReceipts.add(canonical);
         alreadyValidIds.add(payment.id);
         const currentMax = maxSeqByPrefix.get(expectedPrefix) ?? 0;

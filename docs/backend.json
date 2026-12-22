@@ -101,7 +101,7 @@
       "type": "object",
       "description": "Represents a payment, partitioned by shop.",
       "properties": {
-        "receiptNumber": { "type": "string", "description": "Unique sequential receipt number based on the first 3 chars of Pledge ID (e.g. ABC-001)." },
+        "receiptNumber": { "type": "string", "description": "Unique sequential receipt number based on the first 3 chars of Pledge ID (e.g. ABC-1)." },
         "shopId": { "type": "string" },
         "pledgeId": { "type": "string" },
         "paymentType": { "type": "string", "enum": ["Interest", "Partial", "Settlement"] },
