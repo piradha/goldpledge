@@ -20,12 +20,12 @@ function PrintPageSkeleton() {
 
 export default function PrintPledgePage() {
     const params = useParams();
-    const { firestore } = useFirebase();
+    const { firestore, user } = useFirebase();
     const paymentId = params.paymentId as string;
 
     const paymentRef = useMemoFirebase(
-        () => (firestore && paymentId ? doc(firestore, 'payments', paymentId) : null),
-        [firestore, paymentId]
+        () => (firestore && user && paymentId ? doc(firestore, 'payments', paymentId) : null),
+        [firestore, user, paymentId]
     );
     const { data: payment, isLoading: isLoadingPayment } = useDoc<Payment>(paymentRef);
 
@@ -74,7 +74,35 @@ export default function PrintPledgePage() {
     }
     
     return (
-         <PaymentReceipt payment={payment} pledge={pledge} customer={customer} shop={shop} scheme={scheme} allPayments={allPayments || []} />
+        <div className="min-h-screen bg-white text-black p-4 print:p-0 print:min-h-0">
+            <style>{`
+                @page {
+                    size: A4 portrait;
+                    margin: 0;
+                }
+                @media print {
+                    html, body {
+                        background: #ffffff !important;
+                        background-image: none !important;
+                        margin: 0 !important;
+                        padding: 0 !important;
+                    }
+                }
+            `}</style>
+            <div className="mb-3 flex items-center gap-3 print:hidden">
+                <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="rounded border border-black bg-black px-3 py-1.5 text-sm font-medium text-white hover:bg-neutral-800"
+                >
+                    Print Receipt
+                </button>
+                <span className="text-xs text-neutral-600">
+                    Formatted for 1/4 A4 sheet (105mm × 148mm)
+                </span>
+            </div>
+            <PaymentReceipt payment={payment} pledge={pledge} customer={customer} shop={shop} scheme={scheme} allPayments={allPayments || []} />
+        </div>
     );
 }
 

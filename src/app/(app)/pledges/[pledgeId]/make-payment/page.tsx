@@ -365,8 +365,8 @@ export default function MakePaymentPage() {
   };
 
   const pledgeRef = useMemoFirebase(
-    () => (firestore && pledgeId ? doc(firestore, 'pledges', pledgeId) : null),
-    [firestore, pledgeId]
+    () => (firestore && user && pledgeId ? doc(firestore, 'pledges', pledgeId) : null),
+    [firestore, user, pledgeId]
   );
   const { data: pledge, isLoading: isLoadingPledge } = useDoc<Pledge>(pledgeRef);
 
@@ -395,8 +395,8 @@ export default function MakePaymentPage() {
   const { data: customer, isLoading: isLoadingCustomer } = useDoc<Customer>(customerRef);
   
   const paymentsQuery = useMemoFirebase(
-    () => (firestore && pledgeId ? query(collection(firestore, "payments"), where("pledgeId", "==", pledgeId)) : null),
-    [firestore, pledgeId]
+    () => (firestore && user && pledgeId ? query(collection(firestore, "payments"), where("pledgeId", "==", pledgeId)) : null),
+    [firestore, user, pledgeId]
   );
   const { data: payments, isLoading: isLoadingPayments } = useCollection<Payment>(paymentsQuery);
 

@@ -21,12 +21,12 @@ function PrintPageSkeleton() {
 
 export default function PrintPledgePage() {
     const params = useParams();
-    const { firestore } = useFirebase();
+    const { firestore, user } = useFirebase();
     const pledgeId = params.pledgeId as string;
 
     const pledgeRef = useMemoFirebase(
-        () => (firestore && pledgeId ? doc(firestore, 'pledges', pledgeId) : null),
-        [firestore, pledgeId]
+        () => (firestore && user && pledgeId ? doc(firestore, 'pledges', pledgeId) : null),
+        [firestore, user, pledgeId]
     );
     const { data: pledge, isLoading: isLoadingPledge } = useDoc<Pledge>(pledgeRef);
 
