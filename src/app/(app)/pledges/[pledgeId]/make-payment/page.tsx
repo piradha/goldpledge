@@ -1013,7 +1013,7 @@ export default function MakePaymentPage() {
             </CardHeader>
             <CardContent>
               <Form {...form}>
-                <form onSubmit={form.handleSubmit(handleSubmit, onInvalid)} className="space-y-4">
+                <form onSubmit={form.handleSubmit(handleSubmit, onInvalid)} noValidate className="space-y-4">
                 <FormField
                   control={form.control}
                   name="paymentDate"
@@ -1112,6 +1112,7 @@ export default function MakePaymentPage() {
                           type="number"
                           placeholder="Enter payment amount"
                           min="0"
+                          step="any"
                           readOnly={paymentType === 'Interest' || paymentType === 'Settlement'}
                           {...field}
                         />
@@ -1130,6 +1131,7 @@ export default function MakePaymentPage() {
                       <FormControl>
                         <Input
                           type="number"
+                          step="any"
                           placeholder="e.g., -10 for discount, 10 for charge"
                           {...field}
                         />

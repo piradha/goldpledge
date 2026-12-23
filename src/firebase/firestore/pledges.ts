@@ -150,20 +150,28 @@ export async function addPaymentAndUpdatePledge(
     const paymentRef = doc(collection(firestore, 'payments'));
     const counterRef = doc(firestore, 'counters', `receipt_${prefix}`);
 
-    // If the prefix counter has not been initialized yet, seed from any existing receipt numbers for this prefix.
+    // If the prefix counter has not been initialized yet, best-effort seed from existing receipt numbers.
+    // Scope by shopId when available to match shop-scoped Firestore rules and composite index (shopId, receiptNumber).
     let seedLastId = 0;
-    const counterSnap = await getDoc(counterRef);
-    if (!counterSnap.exists()) {
-        const existingPrefixQuery = query(
-            collection(firestore, 'payments'),
-            where('receiptNumber', '>=', `${prefix}-`),
-            where('receiptNumber', '<=', `${prefix}-\uf8ff`)
-        );
-        const existingPrefixSnap = await getDocs(existingPrefixQuery);
-        const existingReceipts = existingPrefixSnap.docs.map(
-            (d) => (d.data() as Payment).receiptNumber
-        );
-        seedLastId = getNextSequenceFromExisting(prefix, existingReceipts, 0) - 1;
+    try {
+        const counterSnap = await getDoc(counterRef);
+        if (!counterSnap.exists()) {
+            const pledgeSnap = await getDoc(pledgeRef);
+            const pledgeShopId = pledgeSnap.exists() ? (pledgeSnap.data() as Pledge).shopId : '';
+            const constraints = [
+                ...(pledgeShopId ? [where('shopId', '==', pledgeShopId)] : []),
+                where('receiptNumber', '>=', `${prefix}-`),
+                where('receiptNumber', '<=', `${prefix}-\uf8ff`),
+            ];
+            const existingPrefixQuery = query(collection(firestore, 'payments'), ...constraints);
+            const existingPrefixSnap = await getDocs(existingPrefixQuery);
+            const existingReceipts = existingPrefixSnap.docs.map(
+                (d) => (d.data() as Payment).receiptNumber
+            );
+            seedLastId = getNextSequenceFromExisting(prefix, existingReceipts, 0) - 1;
+        }
+    } catch (seedError) {
+        console.warn('Could not pre-seed receipt counter from existing payments:', seedError);
     }
 
     await runTransaction(firestore, async (transaction) => {
@@ -251,8 +259,8 @@ export async function addPaymentAndUpdatePledge(
             receiptNumber,
             pledgeId: normalizedPledgeId,
             shopId: pledge.shopId,
-            customerId: pledge.customerId,
-            customerName: pledge.customerName,
+            ...(pledge.customerId !== undefined ? { customerId: pledge.customerId } : {}),
+            ...(pledge.customerName !== undefined ? { customerName: pledge.customerName } : {}),
             paymentType: paymentData.paymentType,
             amount: paymentAmount,
             adjustment: Number(paymentData.adjustment) || 0,
@@ -261,13 +269,7 @@ export async function addPaymentAndUpdatePledge(
 
         transaction.set(paymentRef, newPayment);
     }).catch(error => {
-        if (error?.code === 'permission-denied') {
-            errorEmitter.emit('permission-error', new FirestorePermissionError({
-                path: pledgeRef.path,
-                operation: 'update',
-                requestResourceData: { paidAmount: '...' },
-            }));
-        }
+        console.error('Payment transaction failed:', error);
         throw error;
     });
 
