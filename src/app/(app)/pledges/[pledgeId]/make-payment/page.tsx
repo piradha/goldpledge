@@ -22,6 +22,7 @@ import { useToast } from '@/hooks/use-toast';
 import { addPaymentAndUpdatePledge } from '@/firebase/firestore/pledges';
 import { useEffect, useMemo, useState } from 'react';
 import { Separator } from '@/components/ui/separator';
+import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogClose } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -73,11 +74,17 @@ function PaidInterestSection({
   totalInterestPaid,
   pledgeInterestPaid,
   isAdvanceInterest,
+  selectedIds,
+  onToggleSelect,
+  onToggleSelectAll,
 }: {
   payments: Payment[];
   totalInterestPaid: number;
   pledgeInterestPaid: number;
   isAdvanceInterest: boolean;
+  selectedIds: Set<string>;
+  onToggleSelect: (id: string, checked: boolean | 'indeterminate') => void;
+  onToggleSelectAll: (ids: string[], checked: boolean | 'indeterminate') => void;
 }) {
   if (payments.length === 0) {
     return (
@@ -93,12 +100,23 @@ function PaidInterestSection({
     );
   }
 
+  const sectionIds = payments.map((p) => p.id);
+  const allSelected = sectionIds.length > 0 && sectionIds.every((id) => selectedIds.has(id));
+  const someSelected = sectionIds.some((id) => selectedIds.has(id));
+
   return (
     <div className="space-y-3">
       <div className="overflow-x-auto rounded-md border">
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40">
+              <TableHead className="w-10 text-center">
+                <Checkbox
+                  checked={allSelected ? true : someSelected ? 'indeterminate' : false}
+                  onCheckedChange={(checked) => onToggleSelectAll(sectionIds, checked)}
+                  aria-label="Select all interest payments"
+                />
+              </TableHead>
               <TableHead className="w-12 text-center font-semibold">#</TableHead>
               <TableHead className="font-semibold">Payment Date</TableHead>
               <TableHead className="font-semibold">Receipt No</TableHead>
@@ -110,6 +128,13 @@ function PaidInterestSection({
           <TableBody>
             {payments.map((p, idx) => (
               <TableRow key={p.id} className="hover:bg-muted/30">
+                <TableCell className="text-center">
+                  <Checkbox
+                    checked={selectedIds.has(p.id)}
+                    onCheckedChange={(checked) => onToggleSelect(p.id, checked)}
+                    aria-label={`Select interest receipt ${getDisplayReceiptNumber(p)}`}
+                  />
+                </TableCell>
                 <TableCell className="text-center font-medium text-muted-foreground">{idx + 1}</TableCell>
                 <TableCell className="font-medium whitespace-nowrap">
                   {p.paymentDate ? format(new Date(p.paymentDate), 'dd-MMM-yyyy') : '-'}
@@ -142,7 +167,7 @@ function PaidInterestSection({
           </TableBody>
           <TableFooter>
             <TableRow>
-              <TableCell colSpan={3} className="font-bold">Total Interest Paid</TableCell>
+              <TableCell colSpan={4} className="font-bold">Total Interest Paid</TableCell>
               <TableCell className="text-right font-bold text-green-600 dark:text-green-400">
                 ₹{formatCurrency(totalInterestPaid)}
               </TableCell>
@@ -169,11 +194,17 @@ function PartialPaymentsSection({
   totalPrincipalPaid,
   outstandingPrincipal,
   loanAmount,
+  selectedIds,
+  onToggleSelect,
+  onToggleSelectAll,
 }: {
   payments: (Payment & { paymentIndex: number; remainingPrincipal: number })[];
   totalPrincipalPaid: number;
   outstandingPrincipal: number;
   loanAmount: number;
+  selectedIds: Set<string>;
+  onToggleSelect: (id: string, checked: boolean | 'indeterminate') => void;
+  onToggleSelectAll: (ids: string[], checked: boolean | 'indeterminate') => void;
 }) {
   if (payments.length === 0) {
     return (
@@ -187,12 +218,23 @@ function PartialPaymentsSection({
     );
   }
 
+  const sectionIds = payments.map((p) => p.id);
+  const allSelected = sectionIds.length > 0 && sectionIds.every((id) => selectedIds.has(id));
+  const someSelected = sectionIds.some((id) => selectedIds.has(id));
+
   return (
     <div className="space-y-3">
       <div className="overflow-x-auto rounded-md border">
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40">
+              <TableHead className="w-10 text-center">
+                <Checkbox
+                  checked={allSelected ? true : someSelected ? 'indeterminate' : false}
+                  onCheckedChange={(checked) => onToggleSelectAll(sectionIds, checked)}
+                  aria-label="Select all partial payments"
+                />
+              </TableHead>
               <TableHead className="w-12 text-center font-semibold">#</TableHead>
               <TableHead className="font-semibold">Payment Date</TableHead>
               <TableHead className="font-semibold">Receipt No</TableHead>
@@ -205,6 +247,13 @@ function PartialPaymentsSection({
           <TableBody>
             {payments.map((p, idx) => (
               <TableRow key={p.id} className="hover:bg-muted/30">
+                <TableCell className="text-center">
+                  <Checkbox
+                    checked={selectedIds.has(p.id)}
+                    onCheckedChange={(checked) => onToggleSelect(p.id, checked)}
+                    aria-label={`Select partial receipt ${getDisplayReceiptNumber(p)}`}
+                  />
+                </TableCell>
                 <TableCell className="text-center font-medium text-muted-foreground">{idx + 1}</TableCell>
                 <TableCell className="font-medium whitespace-nowrap">
                   {p.paymentDate ? format(new Date(p.paymentDate), 'dd-MMM-yyyy') : '-'}
@@ -240,7 +289,7 @@ function PartialPaymentsSection({
           </TableBody>
           <TableFooter>
             <TableRow>
-              <TableCell colSpan={3} className="font-bold">Total Principal Paid</TableCell>
+              <TableCell colSpan={4} className="font-bold">Total Principal Paid</TableCell>
               <TableCell className="text-right font-bold text-green-600 dark:text-green-400">
                 ₹{formatCurrency(totalPrincipalPaid)}
               </TableCell>
@@ -258,8 +307,14 @@ function PartialPaymentsSection({
 
 function AllPaymentsSection({
   payments,
+  selectedIds,
+  onToggleSelect,
+  onToggleSelectAll,
 }: {
   payments: Payment[];
+  selectedIds: Set<string>;
+  onToggleSelect: (id: string, checked: boolean | 'indeterminate') => void;
+  onToggleSelectAll: (ids: string[], checked: boolean | 'indeterminate') => void;
 }) {
   if (payments.length === 0) {
     return (
@@ -271,12 +326,22 @@ function AllPaymentsSection({
   }
 
   const grandTotal = payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  const sectionIds = payments.map((p) => p.id);
+  const allSelected = sectionIds.length > 0 && sectionIds.every((id) => selectedIds.has(id));
+  const someSelected = sectionIds.some((id) => selectedIds.has(id));
 
   return (
     <div className="overflow-x-auto rounded-md border">
       <Table>
         <TableHeader>
           <TableRow className="bg-muted/40">
+            <TableHead className="w-10 text-center">
+              <Checkbox
+                checked={allSelected ? true : someSelected ? 'indeterminate' : false}
+                onCheckedChange={(checked) => onToggleSelectAll(sectionIds, checked)}
+                aria-label="Select all payments"
+              />
+            </TableHead>
             <TableHead className="w-12 text-center font-semibold">#</TableHead>
             <TableHead className="font-semibold">Payment Date</TableHead>
             <TableHead className="font-semibold">Receipt No</TableHead>
@@ -289,6 +354,13 @@ function AllPaymentsSection({
         <TableBody>
           {payments.map((p, idx) => (
             <TableRow key={p.id} className="hover:bg-muted/30">
+              <TableCell className="text-center">
+                <Checkbox
+                  checked={selectedIds.has(p.id)}
+                  onCheckedChange={(checked) => onToggleSelect(p.id, checked)}
+                  aria-label={`Select receipt ${getDisplayReceiptNumber(p)}`}
+                />
+              </TableCell>
               <TableCell className="text-center font-medium text-muted-foreground">{idx + 1}</TableCell>
               <TableCell className="font-medium whitespace-nowrap">
                 {p.paymentDate ? format(new Date(p.paymentDate), 'dd-MMM-yyyy') : '-'}
@@ -333,7 +405,7 @@ function AllPaymentsSection({
         </TableBody>
         <TableFooter>
           <TableRow>
-            <TableCell colSpan={4} className="font-bold">Total Paid</TableCell>
+            <TableCell colSpan={5} className="font-bold">Total Paid</TableCell>
             <TableCell className="text-right font-bold text-green-600 dark:text-green-400">
               ₹{grandTotal.toLocaleString('en-IN')}
             </TableCell>
@@ -356,6 +428,30 @@ export default function MakePaymentPage() {
   const [showSuccessDialog, setShowSuccessDialog] = useState(false);
   const [lastPaymentId, setLastPaymentId] = useState<string | null>(null);
   const [searchPledgeId, setSearchPledgeId] = useState('');
+  const [selectedPaymentIds, setSelectedPaymentIds] = useState<string[]>([]);
+
+  const selectedPaymentIdSet = useMemo(() => new Set(selectedPaymentIds), [selectedPaymentIds]);
+
+  const handleToggleSelectPayment = (id: string, checked: boolean | 'indeterminate') => {
+    setSelectedPaymentIds((prev) => {
+      if (checked === true) {
+        return prev.includes(id) ? prev : [...prev, id];
+      }
+      return prev.filter((item) => item !== id);
+    });
+  };
+
+  const handleToggleSelectMany = (ids: string[], checked: boolean | 'indeterminate') => {
+    setSelectedPaymentIds((prev) => {
+      if (checked === true) {
+        const next = new Set(prev);
+        ids.forEach((id) => next.add(id));
+        return Array.from(next);
+      }
+      const idSet = new Set(ids);
+      return prev.filter((item) => !idSet.has(item));
+    });
+  };
 
   const handleSearchPledge = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1178,6 +1274,30 @@ export default function MakePaymentPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {sortedPayments.length > 0 && (
+              <>
+                {selectedPaymentIds.length > 0 && (
+                  <Button variant="ghost" size="sm" onClick={() => setSelectedPaymentIds([])}>
+                    Clear ({selectedPaymentIds.length})
+                  </Button>
+                )}
+                <Button asChild variant="outline" size="sm" className="gap-1.5">
+                  <Link
+                    href={`/print/payments?ids=${encodeURIComponent(
+                      (selectedPaymentIds.length > 0 ? selectedPaymentIds : sortedPayments.map((p) => p.id)).join(',')
+                    )}`}
+                    target="_blank"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    <span>
+                      {selectedPaymentIds.length > 0
+                        ? `Print Selected (${selectedPaymentIds.length})`
+                        : `Print All (${sortedPayments.length})`}
+                    </span>
+                  </Link>
+                </Button>
+              </>
+            )}
             <Badge variant="outline" className="text-xs font-medium py-1 px-2.5 bg-background">
               Total Interest Paid: <span className="font-semibold text-green-600 dark:text-green-400 ml-1">₹{formatCurrency(interestPaid)}</span>
             </Badge>
@@ -1262,6 +1382,9 @@ export default function MakePaymentPage() {
                     totalInterestPaid={totalInterestPaidFromPayments}
                     pledgeInterestPaid={Number(interestPaid) || 0}
                     isAdvanceInterest={isAdvanceInterest}
+                    selectedIds={selectedPaymentIdSet}
+                    onToggleSelect={handleToggleSelectPayment}
+                    onToggleSelectAll={handleToggleSelectMany}
                   />
                 </CardContent>
               </Card>
@@ -1288,6 +1411,9 @@ export default function MakePaymentPage() {
                     totalPrincipalPaid={totalPartialPaidFromPayments}
                     outstandingPrincipal={outstandingPrincipal}
                     loanAmount={Number(pledge.loanAmount) || 0}
+                    selectedIds={selectedPaymentIdSet}
+                    onToggleSelect={handleToggleSelectPayment}
+                    onToggleSelectAll={handleToggleSelectMany}
                   />
                 </CardContent>
               </Card>
@@ -1307,9 +1433,22 @@ export default function MakePaymentPage() {
                       Full history of interest payments collected for this pledge
                     </CardDescription>
                   </div>
-                  <Badge variant="secondary" className="text-sm px-3 py-1 font-semibold text-green-600 dark:text-green-400">
-                    Total Interest Paid: ₹{formatCurrency(interestPaid)}
-                  </Badge>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {interestPayments.length > 0 && (
+                      <Button asChild variant="outline" size="sm" className="gap-1.5">
+                        <Link
+                          href={`/print/payments?ids=${encodeURIComponent(interestPayments.map((p) => p.id).join(','))}`}
+                          target="_blank"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          <span>Print Interest ({interestPayments.length})</span>
+                        </Link>
+                      </Button>
+                    )}
+                    <Badge variant="secondary" className="text-sm px-3 py-1 font-semibold text-green-600 dark:text-green-400">
+                      Total Interest Paid: ₹{formatCurrency(interestPaid)}
+                    </Badge>
+                  </div>
                 </div>
               </CardHeader>
               <CardContent>
@@ -1318,6 +1457,9 @@ export default function MakePaymentPage() {
                   totalInterestPaid={totalInterestPaidFromPayments}
                   pledgeInterestPaid={Number(interestPaid) || 0}
                   isAdvanceInterest={isAdvanceInterest}
+                  selectedIds={selectedPaymentIdSet}
+                  onToggleSelect={handleToggleSelectPayment}
+                  onToggleSelectAll={handleToggleSelectMany}
                 />
               </CardContent>
             </Card>
@@ -1336,7 +1478,18 @@ export default function MakePaymentPage() {
                       Principal reductions, date recorded, and remaining principal
                     </CardDescription>
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {partialPaymentsWithBalance.length > 0 && (
+                      <Button asChild variant="outline" size="sm" className="gap-1.5">
+                        <Link
+                          href={`/print/payments?ids=${encodeURIComponent(partialPaymentsWithBalance.map((p) => p.id).join(','))}`}
+                          target="_blank"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          <span>Print Partial ({partialPaymentsWithBalance.length})</span>
+                        </Link>
+                      </Button>
+                    )}
                     <Badge variant="outline" className="text-xs sm:text-sm px-2.5 py-1">
                       Loan: ₹{formatCurrency(pledge.loanAmount)}
                     </Badge>
@@ -1355,6 +1508,9 @@ export default function MakePaymentPage() {
                   totalPrincipalPaid={totalPartialPaidFromPayments}
                   outstandingPrincipal={outstandingPrincipal}
                   loanAmount={Number(pledge.loanAmount) || 0}
+                  selectedIds={selectedPaymentIdSet}
+                  onToggleSelect={handleToggleSelectPayment}
+                  onToggleSelectAll={handleToggleSelectMany}
                 />
               </CardContent>
             </Card>
@@ -1379,7 +1535,12 @@ export default function MakePaymentPage() {
                 </div>
               </CardHeader>
               <CardContent>
-                <AllPaymentsSection payments={sortedPayments} />
+                <AllPaymentsSection
+                  payments={sortedPayments}
+                  selectedIds={selectedPaymentIdSet}
+                  onToggleSelect={handleToggleSelectPayment}
+                  onToggleSelectAll={handleToggleSelectMany}
+                />
               </CardContent>
             </Card>
           </TabsContent>

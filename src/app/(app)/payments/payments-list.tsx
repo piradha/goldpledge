@@ -20,6 +20,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ImagePreviewDialog } from "@/app/(app)/customers/image-preview-dialog";
 
 import {
@@ -84,6 +85,7 @@ function getPaymentTypeBadge(type: Payment["paymentType"]) {
 function PaymentRowSkeleton() {
   return (
     <TableRow>
+      <TableCell className="text-center"><Skeleton className="h-4 w-4 mx-auto" /></TableCell>
       <TableCell><Skeleton className="h-4 w-28" /></TableCell>
       <TableCell><Skeleton className="h-5 w-20 rounded-md" /></TableCell>
       <TableCell><Skeleton className="h-6 w-20 rounded-md" /></TableCell>
@@ -118,6 +120,9 @@ export default function PaymentsList() {
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+
+  // Batch print selection (4 receipts per Legal sheet)
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   // Fallback cache for pledges or customers not loaded in bulk query
   const [extraPledges, setExtraPledges] = useState<Record<string, Pledge>>({});
@@ -341,6 +346,40 @@ export default function PaymentsList() {
     return filteredPayments.slice(startIndex, startIndex + pageSize);
   }, [filteredPayments, currentPage, pageSize]);
 
+  // Batch print selection helpers
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const paginatedIds = useMemo(() => paginatedPayments.map((p) => p.id), [paginatedPayments]);
+  const allPageSelected = paginatedIds.length > 0 && paginatedIds.every((id) => selectedIdSet.has(id));
+  const somePageSelected = paginatedIds.some((id) => selectedIdSet.has(id));
+
+  const toggleSelectAllPage = (checked: boolean | "indeterminate") => {
+    const shouldSelect = checked === true;
+    setSelectedIds((prev) => {
+      if (shouldSelect) {
+        const next = new Set(prev);
+        paginatedIds.forEach((id) => next.add(id));
+        return Array.from(next);
+      }
+      const pageSet = new Set(paginatedIds);
+      return prev.filter((id) => !pageSet.has(id));
+    });
+  };
+
+  const toggleSelectOne = (id: string, checked: boolean | "indeterminate") => {
+    const shouldSelect = checked === true;
+    setSelectedIds((prev) => {
+      if (shouldSelect) {
+        return prev.includes(id) ? prev : [...prev, id];
+      }
+      return prev.filter((item) => item !== id);
+    });
+  };
+
+  const batchPrintHref = useMemo(() => {
+    if (selectedIds.length === 0) return "";
+    return `/print/payments?ids=${encodeURIComponent(selectedIds.join(","))}`;
+  }, [selectedIds]);
+
   // Reset page when filter changes
   useEffect(() => {
     setCurrentPage(1);
@@ -371,7 +410,20 @@ export default function PaymentsList() {
             Complete history of customer payments, interest receipts, and pledge settlements
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedIds.length > 0 && (
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setSelectedIds([])} className="text-muted-foreground hover:text-foreground">
+                Clear ({selectedIds.length})
+              </Button>
+              <Button asChild variant="outline" className="gap-2 shadow-sm">
+                <Link href={batchPrintHref} target="_blank">
+                  <Printer className="h-4 w-4" />
+                  <span>Print Selected ({selectedIds.length})</span>
+                </Link>
+              </Button>
+            </>
+          )}
           <Button asChild className="gap-2 shadow-sm">
             <Link href="/pledges/make-payment">
               <PlusCircle className="h-4 w-4" />
@@ -560,6 +612,14 @@ export default function PaymentsList() {
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="w-[44px] text-center">
+                    <Checkbox
+                      checked={allPageSelected ? true : somePageSelected ? "indeterminate" : false}
+                      onCheckedChange={toggleSelectAllPage}
+                      aria-label="Select all payments on this page"
+                      disabled={paginatedIds.length === 0}
+                    />
+                  </TableHead>
                   <TableHead className="w-[160px]">Payment Date</TableHead>
                   <TableHead className="w-[120px]">Receipt No</TableHead>
                   <TableHead className="w-[130px]">Pledge ID</TableHead>
@@ -574,7 +634,7 @@ export default function PaymentsList() {
                   Array.from({ length: 6 }).map((_, i) => <PaymentRowSkeleton key={i} />)
                 ) : paginatedPayments.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="h-44 text-center">
+                    <TableCell colSpan={8} className="h-44 text-center">
                       <div className="flex flex-col items-center justify-center space-y-3">
                         <div className="rounded-full bg-muted p-3">
                           <Receipt className="h-6 w-6 text-muted-foreground" />
@@ -608,6 +668,15 @@ export default function PaymentsList() {
 
                     return (
                       <TableRow key={payment.id} className="hover:bg-muted/30 transition-colors">
+                        {/* Batch print checkbox */}
+                        <TableCell className="text-center">
+                          <Checkbox
+                            checked={selectedIdSet.has(payment.id)}
+                            onCheckedChange={(checked) => toggleSelectOne(payment.id, checked)}
+                            aria-label={`Select receipt ${getDisplayReceiptNumber(payment)}`}
+                          />
+                        </TableCell>
+
                         {/* Payment Date & Time */}
                         <TableCell>
                           <div className="flex flex-col">

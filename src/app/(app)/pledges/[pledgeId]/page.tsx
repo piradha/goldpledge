@@ -17,7 +17,8 @@ import { ArrowLeft, Printer, Building2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
 import { Separator } from '@/components/ui/separator';
-import { useMemo, useRef } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
+import { useMemo, useState } from 'react';
 import { ImagePreviewDialog } from '../../customers/image-preview-dialog';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { RepledgeHistoryCard } from '@/app/(app)/pledges/repledge-history-card';
@@ -110,6 +111,7 @@ export default function PledgeDetailPage() {
     const { firestore } = useFirebase();
     const { user } = useUser();
     const pledgeId = params.pledgeId as string;
+    const [selectedPaymentIds, setSelectedPaymentIds] = useState<string[]>([]);
 
     const pledgeRef = useMemoFirebase(
         () => (firestore && user && pledgeId ? doc(firestore, 'pledges', pledgeId) : null),
@@ -207,6 +209,27 @@ export default function PledgeDetailPage() {
     const repledgeMatch = pledge.notes?.match(/Repledge of ([\w-]+)/);
     const originalPledgeId = repledgeMatch ? repledgeMatch[1] : null;
 
+    const allPaymentIds = (payments || []).map((p) => p.id);
+    const selectedPaymentIdSet = new Set(selectedPaymentIds);
+    const allPaymentsSelected = allPaymentIds.length > 0 && allPaymentIds.every((id) => selectedPaymentIdSet.has(id));
+    const somePaymentsSelected = allPaymentIds.some((id) => selectedPaymentIdSet.has(id));
+
+    const toggleAllPayments = (checked: boolean | 'indeterminate') => {
+        setSelectedPaymentIds(checked === true ? allPaymentIds : []);
+    };
+
+    const togglePayment = (id: string, checked: boolean | 'indeterminate') => {
+        setSelectedPaymentIds((prev) => {
+            if (checked === true) {
+                return prev.includes(id) ? prev : [...prev, id];
+            }
+            return prev.filter((item) => item !== id);
+        });
+    };
+
+    const idsToPrint = selectedPaymentIds.length > 0 ? selectedPaymentIds : allPaymentIds;
+    const batchPrintHref = idsToPrint.length > 0 ? `/print/payments?ids=${encodeURIComponent(idsToPrint.join(','))}` : '';
+
 
     return (
         <div className="space-y-6">
@@ -273,20 +296,49 @@ export default function PledgeDetailPage() {
                     </Card>
 
                     <Card>
-                        <CardHeader className="flex flex-row items-center justify-between">
+                        <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                             <CardTitle>Payment History</CardTitle>
-                            {!isClosed && (
-                                <Button asChild size="sm" variant="outline">
-                                    <Link href={`/pledges/${pledge.id}/make-payment`}>
-                                        Make Payment
-                                    </Link>
-                                </Button>
-                            )}
+                            <div className="flex flex-wrap items-center gap-2">
+                                {payments && payments.length > 0 && (
+                                    <>
+                                        {selectedPaymentIds.length > 0 && (
+                                            <Button variant="ghost" size="sm" onClick={() => setSelectedPaymentIds([])}>
+                                                Clear ({selectedPaymentIds.length})
+                                            </Button>
+                                        )}
+                                        <Button asChild size="sm" variant="outline" className="gap-1.5">
+                                            <Link href={batchPrintHref} target="_blank">
+                                                <Printer className="h-3.5 w-3.5" />
+                                                <span>
+                                                    {selectedPaymentIds.length > 0
+                                                        ? `Print Selected (${selectedPaymentIds.length})`
+                                                        : `Print All (${allPaymentIds.length})`}
+                                                </span>
+                                            </Link>
+                                        </Button>
+                                    </>
+                                )}
+                                {!isClosed && (
+                                    <Button asChild size="sm" variant="outline">
+                                        <Link href={`/pledges/${pledge.id}/make-payment`}>
+                                            Make Payment
+                                        </Link>
+                                    </Button>
+                                )}
+                            </div>
                         </CardHeader>
                         <CardContent>
                             <Table>
                                 <TableHeader>
                                     <TableRow>
+                                        <TableHead className="w-10 text-center">
+                                            <Checkbox
+                                                checked={allPaymentsSelected ? true : somePaymentsSelected ? 'indeterminate' : false}
+                                                onCheckedChange={toggleAllPayments}
+                                                aria-label="Select all payments"
+                                                disabled={allPaymentIds.length === 0}
+                                            />
+                                        </TableHead>
                                         <TableHead>Date</TableHead>
                                         <TableHead>Receipt No</TableHead>
                                         <TableHead>Type</TableHead>
@@ -298,6 +350,13 @@ export default function PledgeDetailPage() {
                                     {payments && payments.length > 0 ? (
                                         payments.map(payment => (
                                             <TableRow key={payment.id}>
+                                                <TableCell className="text-center">
+                                                    <Checkbox
+                                                        checked={selectedPaymentIdSet.has(payment.id)}
+                                                        onCheckedChange={(checked) => togglePayment(payment.id, checked)}
+                                                        aria-label={`Select receipt ${getDisplayReceiptNumber(payment)}`}
+                                                    />
+                                                </TableCell>
                                                 <TableCell>{new Date(payment.paymentDate).toLocaleDateString('en-IN')}</TableCell>
                                                 <TableCell className="font-mono text-xs">{getDisplayReceiptNumber(payment)}</TableCell>
                                                 <TableCell>
@@ -318,7 +377,7 @@ export default function PledgeDetailPage() {
                                         ))
                                     ) : (
                                         <TableRow>
-                                            <TableCell colSpan={5} className="text-center text-muted-foreground">No payments recorded yet.</TableCell>
+                                            <TableCell colSpan={6} className="text-center text-muted-foreground">No payments recorded yet.</TableCell>
                                         </TableRow>
                                     )}
                                 </TableBody>
