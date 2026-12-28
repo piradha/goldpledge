@@ -29,6 +29,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 function PledgeRowSkeleton() {
     return (
         <TableRow>
+            <TableCell className="text-center"><Skeleton className="h-4 w-8 mx-auto" /></TableCell>
             <TableCell><Skeleton className="h-4 w-20" /></TableCell>
             <TableCell><Skeleton className="h-4 w-24" /></TableCell>
             <TableCell><Skeleton className="h-4 w-24" /></TableCell>
@@ -45,10 +46,12 @@ function PledgeRowSkeleton() {
 }
 
 function PledgeRow({
+    serialNumber,
     pledge,
     userProfile,
     schemes,
 }: {
+    serialNumber: number;
     pledge: Pledge;
     userProfile: UserProfile | null;
     schemes?: Scheme[] | null;
@@ -77,6 +80,7 @@ function PledgeRow({
 
     return (
         <TableRow className={pledge.status === 'CLOSED' ? 'opacity-50' : ''}>
+            <TableCell className="text-center font-medium text-muted-foreground">{serialNumber}</TableCell>
             <TableCell className="font-medium">{pledge.id}</TableCell>
             <TableCell>{pledge.customerName}</TableCell>
             <TableCell>{pledge.items?.map(i => i.type).join(', ') || ''}</TableCell>
@@ -283,8 +287,12 @@ export default function PledgesList() {
 
     const [latestPledge, setLatestPledge] = useState<Pledge | null>(null);
 
-    // Guaranteed TEP-2460 display: If counter has highest ID (e.g. 2460), ensure it is directly fetched if not in batch
+    // Guaranteed latest pledge display: only when NOT filtering by a specific customer
     useEffect(() => {
+        if (customerIdFilter) {
+            setLatestPledge(null);
+            return;
+        }
         if (!firestore || !userProfile?.shopId || !counterDoc?.lastId) return;
 
         let cancelled = false;
@@ -315,7 +323,7 @@ export default function PledgesList() {
         return () => {
             cancelled = true;
         };
-    }, [counterDoc?.lastId, firestore, userProfile?.shopId, pledges]);
+    }, [counterDoc?.lastId, firestore, userProfile?.shopId, pledges, customerIdFilter]);
 
     const [directFoundPledge, setDirectFoundPledge] = useState<Pledge | null>(null);
     const [isSearchingDb, setIsSearchingDb] = useState(false);
@@ -323,7 +331,7 @@ export default function PledgesList() {
     // Smart Direct ID Search: If user searches an ID not in current batch, fetch it directly from Firestore
     useEffect(() => {
         const term = searchTerm.trim().toUpperCase();
-        if (!term || !firestore || !userProfile) {
+        if (!term || !firestore || !userProfile || customerIdFilter) {
             setDirectFoundPledge(null);
             return;
         }
@@ -373,29 +381,30 @@ export default function PledgesList() {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [searchTerm, firestore, userProfile, pledges]);
+    }, [searchTerm, firestore, userProfile, pledges, customerIdFilter]);
 
     const allPledgesList = useMemo(() => {
         let list = pledges ? [...pledges] : [];
-        if (latestPledge && !list.some(p => p.id === latestPledge.id)) {
+        if (!customerIdFilter && latestPledge && !list.some(p => p.id === latestPledge.id)) {
             list.unshift(latestPledge);
         }
-        if (directFoundPledge && !list.some(p => p.id === directFoundPledge.id)) {
+        if (!customerIdFilter && directFoundPledge && !list.some(p => p.id === directFoundPledge.id)) {
             list.unshift(directFoundPledge);
         }
         return list;
-    }, [pledges, latestPledge, directFoundPledge]);
+    }, [pledges, latestPledge, directFoundPledge, customerIdFilter]);
 
     // Reset pagination to page 1 whenever search, filters, or page size change
     useEffect(() => {
         setCurrentPage(1);
-    }, [searchTerm, statusFilter, metalTypeFilter, startDate, endDate, pageSize, dataLimit]);
+    }, [searchTerm, statusFilter, metalTypeFilter, startDate, endDate, pageSize, dataLimit, customerIdFilter]);
 
     const filteredPledges = useMemo(() => {
         if (!allPledgesList) return [];
 
         return allPledgesList
             .filter(pledge => {
+                const customerMatch = customerIdFilter ? pledge.customerId === customerIdFilter : true;
                 const pledgeDate = new Date(pledge.createdAt);
                 const searchMatch = searchTerm
                     ? pledge.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -408,7 +417,7 @@ export default function PledgesList() {
                 const startDateMatch = startDate ? pledgeDate >= startDate : true;
                 const endDateMatch = endDate ? pledgeDate <= new Date(endDate.getTime() + 24 * 60 * 60 * 1000 - 1) : true;
 
-                return searchMatch && statusMatch && metalTypeMatch && startDateMatch && endDateMatch;
+                return customerMatch && searchMatch && statusMatch && metalTypeMatch && startDateMatch && endDateMatch;
             })
             .sort((a, b) => {
                 // Extract numeric part after the hyphen (e.g., "TEP-2460" -> 2460)
@@ -423,7 +432,7 @@ export default function PledgesList() {
                 // Fallback string comparison
                 return (b.id || '').localeCompare(a.id || '', undefined, { numeric: true, sensitivity: 'base' });
             });
-    }, [allPledgesList, searchTerm, statusFilter, metalTypeFilter, startDate, endDate]);
+    }, [allPledgesList, customerIdFilter, searchTerm, statusFilter, metalTypeFilter, startDate, endDate]);
     // Paginated slice for the table view
     const totalPages = Math.max(1, Math.ceil(filteredPledges.length / pageSize));
     const paginatedPledges = useMemo(() => {
@@ -644,6 +653,7 @@ export default function PledgesList() {
                 <Table>
                     <TableHeader>
                         <TableRow>
+                            <TableHead className="w-[60px] text-center">S.NO</TableHead>
                             <TableHead>Pledge ID</TableHead>
                             <TableHead>Customer</TableHead>
                             <TableHead>Items</TableHead>
@@ -662,9 +672,10 @@ export default function PledgesList() {
                     <TableBody>
                         {showLoading && Array.from({ length: 5 }).map((_, i) => <PledgeRowSkeleton key={i} />)}
 
-                        {!showLoading && paginatedPledges?.map((pledge) => (
+                        {!showLoading && paginatedPledges?.map((pledge, index) => (
                             <PledgeRow
                                 key={pledge.id}
+                                serialNumber={(currentPage - 1) * pageSize + index + 1}
                                 pledge={pledge}
                                 userProfile={userProfile}
                                 schemes={schemes}
