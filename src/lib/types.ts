@@ -81,6 +81,8 @@ export type Pledge = {
     createdAt: string; // This is the Loan Date
     dueDate: string; // This is the Closing Date
     status: 'ACTIVE' | 'OVERDUE' | 'CLOSED';
+    closedReason?: 'SETTLED' | 'REPLEDGED';
+    repledgedToPledgeId?: string | null;
     paidAmount: number; // total principal paid
     interestPaid: number; // total interest paid
     notes?: string;
@@ -141,6 +143,7 @@ export type Payment = {
     adjustment?: number; // For discounts or round-ups
     lateFee?: number;
     newDueDate?: string; // ISO string
+    notes?: string;
 };
 
 export type InterestTier = {

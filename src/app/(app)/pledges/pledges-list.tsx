@@ -65,8 +65,9 @@ function PledgeRow({
     }, [schemes, pledge?.schemeId]);
     const { interestDue: grossInterestAccrued } = calculateInterest(pledge, scheme, new Date());
     const interestPaid = pledge.interestPaid || 0;
-    const currentInterestDue = Math.max(0, grossInterestAccrued - interestPaid);
-    const outstandingPrincipal = pledge.loanAmount - pledge.paidAmount;
+    const isClosed = pledge.status === 'CLOSED';
+    const currentInterestDue = isClosed ? 0 : Math.max(0, grossInterestAccrued - interestPaid);
+    const outstandingPrincipal = isClosed ? 0 : Math.max(0, pledge.loanAmount - pledge.paidAmount);
     const totalOutstanding = outstandingPrincipal + currentInterestDue;
     const { toast } = useToast();
     const { firestore } = useFirebase();
@@ -91,11 +92,18 @@ function PledgeRow({
             <TableCell>{new Date(pledge.createdAt).toLocaleDateString('en-IN')}</TableCell>
             <TableCell>{new Date(pledge.dueDate).toLocaleDateString('en-IN')}</TableCell>
             <TableCell>
-                <Badge variant={pledge.status === 'OVERDUE' ? 'destructive' : pledge.status === 'CLOSED' ? 'outline' : 'secondary'}
-                    className={cn(pledge.status === 'ACTIVE' && 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/20')}
-                >
-                    {pledge.status}
-                </Badge>
+                <div className="flex flex-col items-start gap-1">
+                    <Badge variant={pledge.status === 'OVERDUE' ? 'destructive' : pledge.status === 'CLOSED' ? 'outline' : 'secondary'}
+                        className={cn(pledge.status === 'ACTIVE' && 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/20')}
+                    >
+                        {pledge.status}
+                    </Badge>
+                    {pledge.status === 'CLOSED' && pledge.closedReason === 'REPLEDGED' && (
+                        <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                            Repledged{pledge.repledgedToPledgeId ? ` → ${pledge.repledgedToPledgeId}` : ''}
+                        </span>
+                    )}
+                </div>
             </TableCell>
             <TableCell>
                 <DropdownMenu>

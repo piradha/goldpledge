@@ -10,15 +10,17 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { Camera, Plus, Trash2, Printer, ImageIcon, Loader2, ChevronsUpDown, Check, SwitchCamera, CheckCircle, Upload } from "lucide-react";
+import { Camera, Plus, Trash2, Printer, ImageIcon, Loader2, ChevronsUpDown, Check, SwitchCamera, CheckCircle, Upload, AlertCircle } from "lucide-react";
 import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { useCollection, useFirebase, useMemoFirebase, useUser, useDoc } from "@/firebase";
 import { collection, query, doc, where } from "firebase/firestore";
-import { Customer, Scheme, Pledge, PledgeItem, ItemType, UserProfile, Shop } from "@/lib/types";
+import { Customer, Scheme, Pledge, Payment, PledgeItem, ItemType, UserProfile, Shop } from "@/lib/types";
 import { useRouter, useSearchParams } from "next/navigation";
 import { addPledge, updatePledge } from "@/firebase/firestore/pledges";
+import { calculateInterest } from "@/lib/interest";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Checkbox } from "@/components/ui/checkbox";
 import Image from "next/image";
 import { Separator } from "@/components/ui/separator";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, DialogClose } from "@/components/ui/dialog";
@@ -290,6 +292,12 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
     const [isProcessingImage, setIsProcessingImage] = useState(false);
     const [showSuccessDialog, setShowSuccessDialog] = useState(false);
     const [lastPledgeId, setLastPledgeId] = useState<string | null>(null);
+    const [lastSettlementPaymentId, setLastSettlementPaymentId] = useState<string | null>(null);
+    const [recordOldSettlement, setRecordOldSettlement] = useState(true);
+    const [oldSettlementAdjustment, setOldSettlementAdjustment] = useState<number>(0);
+
+    const skipSchemeAutoFillRef = useRef<string | null>(null);
+    const hydratedFormKeyRef = useRef<string | null>(null);
 
     const videoRef = useRef<HTMLVideoElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -347,6 +355,12 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
         useMemoFirebase(() => (repledgeId && firestore) ? doc(firestore, 'pledges', repledgeId) : null, [repledgeId, firestore])
     );
 
+    const sourcePaymentsQuery = useMemoFirebase(
+        () => (repledgeId && firestore && user) ? query(collection(firestore, 'payments'), where('pledgeId', '==', repledgeId)) : null,
+        [repledgeId, firestore, user]
+    );
+    const { data: sourcePayments, isLoading: isLoadingSourcePayments } = useCollection<Payment>(sourcePaymentsQuery);
+
     const { data: editPledge } = useDoc<Pledge>(
         useMemoFirebase(() => (editId && firestore) ? doc(firestore, 'pledges', editId) : null, [editId, firestore])
     );
@@ -388,13 +402,32 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
     // Effect to pre-fill form for repledge or edit
     useEffect(() => {
         if (sourcePledge && repledgeId) {
+            const key = `repledge:${sourcePledge.id}`;
+            if (hydratedFormKeyRef.current === key) return;
+            hydratedFormKeyRef.current = key;
+
             const { items, customerId, schemeId, loanAmount, documentCharges, interestRate, loanDuration, loanDurationType, notes, itemImageUrl } = sourcePledge;
+            const sourceScheme = schemes?.find(s => s.id === schemeId);
+            const startDate = new Date();
+            let closingDateStr = "";
+            if (loanDuration > 0) {
+                if (loanDurationType === "Days") closingDateStr = format(add(startDate, { days: loanDuration }), "dd-MM-yyyy");
+                else if (loanDurationType === "Years") closingDateStr = format(add(startDate, { years: loanDuration }), "dd-MM-yyyy");
+                else closingDateStr = format(add(startDate, { months: loanDuration }), "dd-MM-yyyy");
+            }
+            if (schemeId) {
+                skipSchemeAutoFillRef.current = schemeId;
+            }
             reset({
-                loanDate: format(new Date(), "dd-MM-yyyy"),
-                closingDate: "", // Recalculate based on new date
+                loanDate: format(startDate, "dd-MM-yyyy"),
+                closingDate: closingDateStr,
                 customerId,
                 schemeId: schemeId || "",
-                items: items.map(item => ({ ...item, stoneWeight: item.stoneWeight || 0 })), // ensure stoneWeight is a number
+                items: items.map(item => ({
+                    ...item,
+                    stoneWeight: item.stoneWeight || 0,
+                    ratePerGram: typeof item.ratePerGram === 'number' ? item.ratePerGram : (sourceScheme?.ratePerGram || 0),
+                })),
                 loanAmount,
                 documentCharges: documentCharges || 0,
                 interestRate,
@@ -407,13 +440,25 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
                 setPhoto(itemImageUrl);
             }
         } else if (editPledge && editId) {
+            const key = `edit:${editPledge.id}`;
+            if (hydratedFormKeyRef.current === key) return;
+            hydratedFormKeyRef.current = key;
+
             const { items, customerId, schemeId, loanAmount, documentCharges, interestRate, loanDuration, loanDurationType, notes, itemImageUrl, createdAt, dueDate } = editPledge;
+            const editScheme = schemes?.find(s => s.id === schemeId);
+            if (schemeId) {
+                skipSchemeAutoFillRef.current = schemeId;
+            }
             reset({
                 loanDate: format(new Date(createdAt), "dd-MM-yyyy"),
                 closingDate: format(new Date(dueDate), "dd-MM-yyyy"),
                 customerId,
                 schemeId: schemeId || "",
-                items: items.map(item => ({ ...item, stoneWeight: item.stoneWeight || 0 })),
+                items: items.map(item => ({
+                    ...item,
+                    stoneWeight: item.stoneWeight || 0,
+                    ratePerGram: typeof item.ratePerGram === 'number' ? item.ratePerGram : (editScheme?.ratePerGram || 0),
+                })),
                 loanAmount,
                 documentCharges: documentCharges || 0,
                 interestRate,
@@ -426,12 +471,48 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
                 setPhoto(itemImageUrl);
             }
         }
-    }, [sourcePledge, editPledge, reset, repledgeId, editId]);
+    }, [sourcePledge, editPledge, schemes, reset, repledgeId, editId]);
 
     const selectedScheme = useMemo(() => {
         if (!watchedSchemeId || !schemes) return null;
         return schemes.find(s => s.id === watchedSchemeId);
     }, [watchedSchemeId, schemes]);
+
+    const sourcePledgeSummary = useMemo(() => {
+        if (!sourcePledge || !repledgeId) return null;
+        const sourceScheme = schemes?.find(s => s.id === sourcePledge.schemeId) ?? null;
+        const parsedLoanDate = parse(watchedLoanDate, "dd-MM-yyyy", new Date());
+        const evalDate = isValid(parsedLoanDate) ? parsedLoanDate : new Date();
+        const isAlreadyClosed = sourcePledge.status === 'CLOSED';
+        const loanAmount = Number(sourcePledge.loanAmount) || 0;
+        const paidPrincipal = Number(sourcePledge.paidAmount) || 0;
+        const outstandingPrincipal = isAlreadyClosed ? 0 : Math.max(0, loanAmount - paidPrincipal);
+
+        const { interestDue: grossInterestAccrued } = calculateInterest(
+            sourcePledge,
+            sourceScheme,
+            evalDate,
+            sourcePayments || []
+        );
+        const totalPaymentsInterestPaid = (sourcePayments || [])
+            .filter(p => p.paymentType === 'Interest')
+            .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+        const interestPaid = Math.max(Number(sourcePledge.interestPaid) || 0, totalPaymentsInterestPaid);
+        const interestDue = isAlreadyClosed ? 0 : Math.max(0, parseFloat((grossInterestAccrued - interestPaid).toFixed(2)));
+        const adj = Number(oldSettlementAdjustment) || 0;
+        const totalSettlement = isAlreadyClosed ? 0 : Math.max(0, parseFloat((outstandingPrincipal + interestDue + adj).toFixed(2)));
+
+        return {
+            isAlreadyClosed,
+            loanAmount,
+            paidPrincipal,
+            outstandingPrincipal,
+            interestPaid,
+            interestDue,
+            totalSettlement,
+            repledgedToPledgeId: sourcePledge.repledgedToPledgeId || null,
+        };
+    }, [sourcePledge, repledgeId, schemes, sourcePayments, watchedLoanDate, oldSettlementAdjustment]);
 
     const totalEstimatedValue = (watchedItems || []).reduce((total, item) => {
         const totalW = Number(item.totalWeight) || 0;
@@ -467,6 +548,10 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
         const loanDate = parse(watchedLoanDate, "dd-MM-yyyy", new Date());
 
         if (selectedScheme && isValid(loanDate) && selectedScheme.interestTiers?.length > 0) {
+            if (skipSchemeAutoFillRef.current !== null && skipSchemeAutoFillRef.current === watchedSchemeId) {
+                skipSchemeAutoFillRef.current = null;
+                return;
+            }
             let closingDate: Date;
             const primaryTier = selectedScheme.interestTiers[0];
             const duration = primaryTier.duration;
@@ -496,7 +581,7 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
                 setValue(`items.${index}.ratePerGram`, selectedScheme.ratePerGram, { shouldValidate: true });
             });
         }
-    }, [selectedScheme, watchedLoanDate, setValue, getValues]);
+    }, [selectedScheme, watchedSchemeId, watchedLoanDate, setValue, getValues]);
 
     const stopCamera = useCallback(() => {
         if (videoRef.current && videoRef.current.srcObject) {
@@ -643,6 +728,7 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
                 netWeight: net,
                 purity: item.purity,
                 estimatedValue: estimatedValue,
+                ratePerGram: effectiveRate,
             }
         });
 
@@ -678,10 +764,16 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
             notes: values.notes || '',
             itemImageUrl: values.itemImageUrl || '',
             interestPaid: editPledge?.interestPaid || 0,
-            isRepledge: Boolean(repledgeId),
-            previousPledgeId: repledgeId ? (sourcePledge?.id || repledgeId) : null,
-            previousPledgeDocId: repledgeId ? (sourcePledge?.id || repledgeId) : null,
-            repledgeDate: repledgeId ? new Date().toISOString() : null,
+            isRepledge: editId ? Boolean(editPledge?.isRepledge) : Boolean(repledgeId),
+            previousPledgeId: editId
+                ? (editPledge?.previousPledgeId ?? null)
+                : (repledgeId ? (sourcePledge?.id || repledgeId) : null),
+            previousPledgeDocId: editId
+                ? (editPledge?.previousPledgeDocId ?? null)
+                : (repledgeId ? (sourcePledge?.id || repledgeId) : null),
+            repledgeDate: editId
+                ? (editPledge?.repledgeDate ?? null)
+                : (repledgeId ? new Date().toISOString() : null),
         };
     };
 
@@ -704,6 +796,15 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
             return;
         }
 
+        if (repledgeId && sourcePledgeSummary?.isAlreadyClosed) {
+            toast({
+                variant: "destructive",
+                title: "Cannot Repledge",
+                description: `Reference pledge ${repledgeId} is already CLOSED.`,
+            });
+            return;
+        }
+
         setIsSubmitting(true);
         const pledgeData = getPledgeDataFromForm();
 
@@ -719,10 +820,38 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
                 toast({ title: "Pledge Updated", description: "Pledge details have been successfully updated." });
                 router.push('/pledges');
             } else {
-                const newPledgeId = await addPledge(firestore, pledgeData, repledgeId || undefined);
+                let settlementPaymentId: string | null = null;
+                const todayStr = format(new Date(), "dd-MM-yyyy");
+                const settlementDateIso = values.loanDate === todayStr
+                    ? new Date().toISOString()
+                    : pledgeData.createdAt;
+
+                const newPledgeId = await addPledge(
+                    firestore,
+                    pledgeData,
+                    repledgeId || undefined,
+                    repledgeId
+                        ? {
+                            recordSettlementPayment: recordOldSettlement,
+                            settlementInterestDue: sourcePledgeSummary?.interestDue ?? 0,
+                            settlementAdjustment: Number(oldSettlementAdjustment) || 0,
+                            settlementPaymentDate: settlementDateIso,
+                            onSettlementCreated: (pid) => {
+                                settlementPaymentId = pid;
+                            },
+                        }
+                        : undefined
+                );
                 setLastPledgeId(newPledgeId);
+                setLastSettlementPaymentId(settlementPaymentId);
                 setShowSuccessDialog(true);
                 window.open(`/print/pledge/${newPledgeId}`, '_blank');
+                if (settlementPaymentId) {
+                    toast({
+                        title: "Repledge Completed",
+                        description: `Old pledge ${repledgeId} closed with settlement payment and new pledge ${newPledgeId} created.`,
+                    });
+                }
             }
         } catch (error) {
             console.error("Error creating pledge: ", error);
@@ -739,12 +868,107 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
 
     return (
         <>
-            {repledgeId && <Alert className="mb-4 text-center">
-                <AlertTitle className="text-center text-lg">Repledge Mode</AlertTitle>
-                <AlertDescription className="text-base">
-                    Reference Pledge ID: <span className="text-2xl font-bold text-primary">{repledgeId}</span>
-                </AlertDescription>
-            </Alert>}
+            {repledgeId && (
+                <div className="space-y-4 mb-6">
+                    <Alert className="text-center">
+                        <AlertTitle className="text-center text-lg">Repledge Mode</AlertTitle>
+                        <AlertDescription className="text-base">
+                            Reference Pledge ID: <span className="text-2xl font-bold text-primary">{repledgeId}</span>
+                        </AlertDescription>
+                    </Alert>
+
+                    {sourcePledgeSummary?.isAlreadyClosed ? (
+                        <Alert variant="destructive">
+                            <AlertCircle className="h-4 w-4" />
+                            <AlertTitle>Reference Pledge Already Closed</AlertTitle>
+                            <AlertDescription className="flex flex-wrap items-center gap-2">
+                                <span>
+                                    Pledge <strong>{repledgeId}</strong> is already CLOSED and cannot be repledged again.
+                                </span>
+                                {sourcePledgeSummary.repledgedToPledgeId && (
+                                    <Link
+                                        href={`/pledges/${encodeURIComponent(sourcePledgeSummary.repledgedToPledgeId)}`}
+                                        className="underline font-semibold"
+                                    >
+                                        View {sourcePledgeSummary.repledgedToPledgeId}
+                                    </Link>
+                                )}
+                            </AlertDescription>
+                        </Alert>
+                    ) : sourcePledgeSummary ? (
+                        <Card className="border-amber-300/70 dark:border-amber-900 bg-amber-50/40 dark:bg-amber-950/20">
+                            <CardHeader className="pb-3">
+                                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                    <div>
+                                        <CardTitle className="text-lg">Previous Pledge Settlement ({repledgeId})</CardTitle>
+                                        <CardDescription>
+                                            Closing old pledge atomically with the new pledge creation
+                                        </CardDescription>
+                                    </div>
+                                    <label className="flex items-center gap-2 text-sm font-medium cursor-pointer select-none">
+                                        <Checkbox
+                                            checked={recordOldSettlement}
+                                            onCheckedChange={(checked) => setRecordOldSettlement(checked === true)}
+                                        />
+                                        <span>Record settlement payment for {repledgeId}</span>
+                                    </label>
+                                </div>
+                            </CardHeader>
+                            <CardContent className="space-y-4">
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
+                                    <div className="rounded-md bg-background/80 border p-3">
+                                        <p className="text-xs text-muted-foreground">Outstanding Principal</p>
+                                        <p className="text-base font-bold">₹{Math.round(sourcePledgeSummary.outstandingPrincipal).toLocaleString('en-IN')}</p>
+                                    </div>
+                                    <div className="rounded-md bg-background/80 border p-3">
+                                        <p className="text-xs text-muted-foreground">Interest Due</p>
+                                        <p className="text-base font-bold text-amber-600 dark:text-amber-400">₹{Math.round(sourcePledgeSummary.interestDue).toLocaleString('en-IN')}</p>
+                                    </div>
+                                    <div className="rounded-md bg-background/80 border p-3">
+                                        <p className="text-xs text-muted-foreground">Settlement Total</p>
+                                        <p className="text-base font-bold text-primary">₹{Math.round(sourcePledgeSummary.totalSettlement).toLocaleString('en-IN')}</p>
+                                    </div>
+                                    <div className="rounded-md bg-background/80 border p-3">
+                                        <p className="text-xs text-muted-foreground">
+                                            {(Number(watchedLoanAmount) || 0) - sourcePledgeSummary.totalSettlement >= 0
+                                                ? 'Net Cash to Customer'
+                                                : 'Customer Pays Difference'}
+                                        </p>
+                                        <p className={cn(
+                                            "text-base font-bold",
+                                            (Number(watchedLoanAmount) || 0) - sourcePledgeSummary.totalSettlement >= 0
+                                                ? "text-emerald-600 dark:text-emerald-400"
+                                                : "text-destructive"
+                                        )}>
+                                            ₹{Math.abs(Math.round((Number(watchedLoanAmount) || 0) - sourcePledgeSummary.totalSettlement)).toLocaleString('en-IN')}
+                                        </p>
+                                    </div>
+                                </div>
+
+                                {recordOldSettlement && (
+                                    <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+                                        <label htmlFor="oldSettlementAdjustment" className="text-sm font-medium whitespace-nowrap">
+                                            Old Pledge Adjustment (₹):
+                                        </label>
+                                        <Input
+                                            id="oldSettlementAdjustment"
+                                            type="number"
+                                            step="any"
+                                            className="w-full sm:w-48 bg-background"
+                                            placeholder="e.g., -100 discount or 50 fee"
+                                            value={oldSettlementAdjustment}
+                                            onChange={(e) => setOldSettlementAdjustment(Number(e.target.value) || 0)}
+                                        />
+                                        <span className="text-xs text-muted-foreground">
+                                            Negative for discount, positive for extra charge.
+                                        </span>
+                                    </div>
+                                )}
+                            </CardContent>
+                        </Card>
+                    ) : null}
+                </div>
+            )}
             <Form {...form}>
                 <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
                     <div className="grid lg:grid-cols-4 gap-8">
@@ -1242,9 +1466,9 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
                         </div>
                     </div>
 
-                        <Button type="submit" disabled={isSubmitting || !formState.isValid}>
+                        <Button type="submit" disabled={isSubmitting || !formState.isValid || Boolean(repledgeId && (sourcePledgeSummary?.isAlreadyClosed || isLoadingSourcePayments))}>
                             {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                            {editId ? "Update Pledge" : "Create Pledge"}
+                            {editId ? "Update Pledge" : repledgeId ? "Confirm Repledge" : "Create Pledge"}
                         </Button>
                 </form>
             </Form>
@@ -1259,10 +1483,18 @@ export function CreatePledgeForm({ editId }: { editId?: string }) {
                             The voucher is opening in a new tab for printing.
                         </DialogDescription>
                     </DialogHeader>
-                    <div className="flex justify-center gap-4 py-4">
+                    <div className="flex flex-wrap justify-center gap-3 py-4">
                         <DialogClose asChild>
                             <Button variant="outline" onClick={() => router.push(`/pledges`)}>Go to Pledges</Button>
                         </DialogClose>
+                        {lastSettlementPaymentId && (
+                            <Button asChild variant="secondary">
+                                <Link href={`/print/payment/${lastSettlementPaymentId}`} target="_blank">
+                                    <Printer className="mr-2 h-4 w-4" />
+                                    Print Settlement Receipt
+                                </Link>
+                            </Button>
+                        )}
                         <Button asChild>
                             <Link href={`/print/pledge/${lastPledgeId}`} target="_blank">
                                 <Printer className="mr-2 h-4 w-4" />

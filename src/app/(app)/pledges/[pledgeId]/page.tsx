@@ -22,6 +22,7 @@ import { useMemo, useState } from 'react';
 import { ImagePreviewDialog } from '../../customers/image-preview-dialog';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { RepledgeHistoryCard } from '@/app/(app)/pledges/repledge-history-card';
+import { getPreviousPledgeReference } from '@/firebase/firestore/repledge-history';
 
 function PledgeDetailSkeleton() {
     return (
@@ -200,14 +201,16 @@ export default function PledgeDetailPage() {
             return sum;
         }, 0);
     const interestPaid = Math.max(Number(pledge.interestPaid) || 0, totalPaymentsInterestPaid);
-    const paidPrincipal = isClosed ? (Number(pledge.loanAmount) || Number(pledge.paidAmount) || 0) : (Number(pledge.paidAmount) || 0);
+    const isRepledgedClosed = pledge.status === 'CLOSED' && (pledge.closedReason === 'REPLEDGED' || Boolean(pledge.repledgedToPledgeId));
+    const paidPrincipal = isClosed
+        ? (isRepledgedClosed ? (Number(pledge.paidAmount) || 0) : (hasSettlement ? (Number(pledge.loanAmount) || Number(pledge.paidAmount) || 0) : (Number(pledge.paidAmount) || 0)))
+        : (Number(pledge.paidAmount) || 0);
     const currentInterestDue = isClosed ? 0 : Math.max(0, grossInterestAccrued - interestPaid);
     const outstandingPrincipal = isClosed ? 0 : Math.max(0, (Number(pledge.loanAmount) || 0) - paidPrincipal);
     const totalOutstanding = outstandingPrincipal + currentInterestDue;
     const displayGrossInterest = isClosed ? interestPaid : grossInterestAccrued;
 
-    const repledgeMatch = pledge.notes?.match(/Repledge of ([\w-]+)/);
-    const originalPledgeId = repledgeMatch ? repledgeMatch[1] : null;
+    const originalPledgeId = getPreviousPledgeReference(pledge);
 
     const allPaymentIds = (payments || []).map((p) => p.id);
     const selectedPaymentIdSet = new Set(selectedPaymentIds);
@@ -259,7 +262,22 @@ export default function PledgeDetailPage() {
                             <CardDescription>
                                 Pledge ID: {pledge.id}
                                 {originalPledgeId && (
-                                    <span className="ml-4 text-base font-medium text-primary">(Ref: {originalPledgeId})</span>
+                                    <span className="ml-4 text-base font-medium text-primary">
+                                        (Ref:{' '}
+                                        <Link href={`/pledges/${encodeURIComponent(originalPledgeId)}`} className="hover:underline">
+                                            {originalPledgeId}
+                                        </Link>
+                                        )
+                                    </span>
+                                )}
+                                {pledge.repledgedToPledgeId && (
+                                    <span className="ml-4 text-sm font-medium text-amber-600 dark:text-amber-400">
+                                        (Repledged to{' '}
+                                        <Link href={`/pledges/${encodeURIComponent(pledge.repledgedToPledgeId)}`} className="underline">
+                                            {pledge.repledgedToPledgeId}
+                                        </Link>
+                                        )
+                                    </span>
                                 )}
                             </CardDescription>
                         </CardHeader>

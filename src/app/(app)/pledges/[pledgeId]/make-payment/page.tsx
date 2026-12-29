@@ -892,7 +892,7 @@ export default function MakePaymentPage() {
                 <span className="text-muted-foreground">Principal Paid:</span>
                 <div className="text-right">
                   <span className="font-medium text-green-500">
-                    ₹{formatCurrency(isClosed ? (Number(pledge.loanAmount) || Number(pledge.paidAmount) || 0) : pledge.paidAmount)}
+                    ₹{formatCurrency(isClosed && !pledge.repledgedToPledgeId && pledge.closedReason !== 'REPLEDGED' ? (Number(pledge.loanAmount) || Number(pledge.paidAmount) || 0) : pledge.paidAmount)}
                   </span>
                   {partialPaymentsWithBalance.length > 0 && (
                     <span className="text-xs text-muted-foreground ml-1.5 font-normal">
@@ -1065,14 +1065,35 @@ export default function MakePaymentPage() {
         </div>
 
         {isClosed ? (
-          <Card className="border-green-200 dark:border-green-900 bg-green-50/20 dark:bg-green-950/10">
+          <Card className={cn(
+            pledge.closedReason === 'REPLEDGED' || pledge.repledgedToPledgeId
+              ? "border-amber-200 dark:border-amber-900 bg-amber-50/20 dark:bg-amber-950/10"
+              : "border-green-200 dark:border-green-900 bg-green-50/20 dark:bg-green-950/10"
+          )}>
             <CardHeader className="text-center pb-2">
-              <div className="mx-auto w-12 h-12 rounded-full bg-green-100 dark:bg-green-900/50 flex items-center justify-center text-green-600 dark:text-green-400 mb-2">
+              <div className={cn(
+                "mx-auto w-12 h-12 rounded-full flex items-center justify-center mb-2",
+                pledge.closedReason === 'REPLEDGED' || pledge.repledgedToPledgeId
+                  ? "bg-amber-100 dark:bg-amber-900/50 text-amber-600 dark:text-amber-400"
+                  : "bg-green-100 dark:bg-green-900/50 text-green-600 dark:text-green-400"
+              )}>
                 <CheckCircle className="h-6 w-6" />
               </div>
-              <CardTitle className="text-green-700 dark:text-green-400">Pledge Fully Settled</CardTitle>
+              <CardTitle className={cn(
+                pledge.closedReason === 'REPLEDGED' || pledge.repledgedToPledgeId
+                  ? "text-amber-700 dark:text-amber-400"
+                  : "text-green-700 dark:text-green-400"
+              )}>
+                {pledge.closedReason === 'REPLEDGED' || pledge.repledgedToPledgeId
+                  ? 'Pledge Closed (Repledged)'
+                  : 'Pledge Fully Settled'}
+              </CardTitle>
               <CardDescription>
-                This pledge is closed. All principal and interest have been settled in full.
+                {pledge.closedReason === 'REPLEDGED' || pledge.repledgedToPledgeId
+                  ? (pledge.repledgedToPledgeId
+                      ? `This pledge was closed and rolled over to ${pledge.repledgedToPledgeId}.`
+                      : 'This pledge was closed due to repledging.')
+                  : 'This pledge is closed. All principal and interest have been settled in full.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 pt-4">
@@ -1082,8 +1103,14 @@ export default function MakePaymentPage() {
                   <span className="font-semibold">₹{formatCurrency(pledge.loanAmount)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Principal Settled:</span>
-                  <span className="font-semibold text-green-600">₹{formatCurrency(pledge.loanAmount)}</span>
+                  <span className="text-muted-foreground">Principal Paid:</span>
+                  <span className="font-semibold text-green-600">
+                    ₹{formatCurrency(
+                      pledge.closedReason === 'REPLEDGED' || pledge.repledgedToPledgeId
+                        ? (Number(pledge.paidAmount) || 0)
+                        : (Number(pledge.loanAmount) || Number(pledge.paidAmount) || 0)
+                    )}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Interest Settled:</span>
@@ -1091,15 +1118,30 @@ export default function MakePaymentPage() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Status:</span>
-                  <Badge variant="outline" className="bg-green-500/10 text-green-600 border-green-200">CLOSED</Badge>
+                  <Badge variant="outline" className={cn(
+                    pledge.closedReason === 'REPLEDGED' || pledge.repledgedToPledgeId
+                      ? "bg-amber-500/10 text-amber-700 border-amber-200"
+                      : "bg-green-500/10 text-green-600 border-green-200"
+                  )}>
+                    {pledge.closedReason === 'REPLEDGED' || pledge.repledgedToPledgeId ? 'CLOSED (REPLEDGED)' : 'CLOSED'}
+                  </Badge>
                 </div>
               </div>
-              <Button asChild variant="outline" className="w-full">
-                <Link href={`/pledges/${pledge.id}`}>
-                  <ArrowLeft className="mr-2 h-4 w-4" />
-                  View Pledge Details
-                </Link>
-              </Button>
+              <div className="flex flex-col sm:flex-row gap-2">
+                {pledge.repledgedToPledgeId && (
+                  <Button asChild className="w-full">
+                    <Link href={`/pledges/${encodeURIComponent(pledge.repledgedToPledgeId)}`}>
+                      View New Pledge ({pledge.repledgedToPledgeId})
+                    </Link>
+                  </Button>
+                )}
+                <Button asChild variant="outline" className="w-full">
+                  <Link href={`/pledges/${pledge.id}`}>
+                    <ArrowLeft className="mr-2 h-4 w-4" />
+                    View Pledge Details
+                  </Link>
+                </Button>
+              </div>
             </CardContent>
           </Card>
         ) : (

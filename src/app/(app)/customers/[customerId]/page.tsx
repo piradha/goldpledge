@@ -240,9 +240,10 @@ export default function CustomerDetailPage() {
                                     {sortedPledges && sortedPledges.length > 0 ? (
                                         sortedPledges.map(pledge => {
                                             const scheme = schemes?.find(s => s.id === pledge.schemeId);
+                                            const isClosed = pledge.status === 'CLOSED';
                                             const { interestDue } = calculateInterest(pledge, scheme);
-                                            const currentInterestDue = Math.max(0, interestDue - (pledge.interestPaid || 0));
-                                            const outstandingPrincipal = pledge.loanAmount - pledge.paidAmount;
+                                            const currentInterestDue = isClosed ? 0 : Math.max(0, interestDue - (pledge.interestPaid || 0));
+                                            const outstandingPrincipal = isClosed ? 0 : Math.max(0, pledge.loanAmount - pledge.paidAmount);
                                             const totalOutstanding = outstandingPrincipal + currentInterestDue;
                                             return (
                                                 <TableRow key={pledge.id} onClick={() => router.push(`/pledges/${pledge.id}`)} className="cursor-pointer">
@@ -250,11 +251,18 @@ export default function CustomerDetailPage() {
                                                     <TableCell>{new Date(pledge.createdAt).toLocaleDateString('en-IN')}</TableCell>
                                                     <TableCell>₹{pledge.loanAmount.toLocaleString('en-IN')}</TableCell>
                                                     <TableCell>
-                                                        <Badge variant={pledge.status === 'OVERDUE' ? 'destructive' : pledge.status === 'CLOSED' ? 'outline' : 'secondary'}
-                                                            className={cn(pledge.status === 'ACTIVE' && 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/20')}
-                                                        >
-                                                            {pledge.status}
-                                                        </Badge>
+                                                        <div className="flex flex-col items-start gap-0.5">
+                                                            <Badge variant={pledge.status === 'OVERDUE' ? 'destructive' : pledge.status === 'CLOSED' ? 'outline' : 'secondary'}
+                                                                className={cn(pledge.status === 'ACTIVE' && 'bg-green-500/20 text-green-700 dark:text-green-400 border-green-500/20')}
+                                                            >
+                                                                {pledge.status}
+                                                            </Badge>
+                                                            {pledge.status === 'CLOSED' && pledge.closedReason === 'REPLEDGED' && (
+                                                                <span className="text-[10px] text-amber-600 dark:text-amber-400">
+                                                                    Repledged{pledge.repledgedToPledgeId ? ` → ${pledge.repledgedToPledgeId}` : ''}
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                     </TableCell>
                                                     <TableCell className="text-right font-medium">₹{Math.round(totalOutstanding).toLocaleString('en-IN')}</TableCell>
                                                 </TableRow>

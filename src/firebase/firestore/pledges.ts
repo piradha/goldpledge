@@ -45,7 +45,51 @@ async function getNextPledgeId(firestore: Firestore, shop: Shop): Promise<{ pled
 }
 
 
-export async function addPledge(firestore: Firestore, pledgeData: Omit<Pledge, 'id' | 'status' | 'paidAmount'>, oldPledgeId?: string): Promise<string> {
+export interface RepledgeOptions {
+    recordSettlementPayment?: boolean;
+    settlementInterestDue?: number;
+    settlementAdjustment?: number;
+    settlementPaymentDate?: string;
+    onSettlementCreated?: (paymentId: string) => void;
+}
+
+/**
+ * Best-effort seeding of the receipt counter from existing receipt numbers for a prefix.
+ * Scoped by shopId when available to match shop-scoped composite index (shopId, receiptNumber).
+ */
+async function seedReceiptCounterIfNeeded(
+    firestore: Firestore,
+    prefix: string,
+    shopId?: string
+): Promise<number> {
+    const counterRef = doc(firestore, 'counters', `receipt_${prefix}`);
+    try {
+        const counterSnap = await getDoc(counterRef);
+        if (!counterSnap.exists()) {
+            const constraints = [
+                ...(shopId ? [where('shopId', '==', shopId)] : []),
+                where('receiptNumber', '>=', `${prefix}-`),
+                where('receiptNumber', '<=', `${prefix}-\uf8ff`),
+            ];
+            const existingPrefixQuery = query(collection(firestore, 'payments'), ...constraints);
+            const existingPrefixSnap = await getDocs(existingPrefixQuery);
+            const existingReceipts = existingPrefixSnap.docs.map(
+                (d) => (d.data() as Payment).receiptNumber
+            );
+            return getNextSequenceFromExisting(prefix, existingReceipts, 0) - 1;
+        }
+    } catch (seedError) {
+        console.warn('Could not pre-seed receipt counter from existing payments:', seedError);
+    }
+    return 0;
+}
+
+export async function addPledge(
+    firestore: Firestore,
+    pledgeData: Omit<Pledge, 'id' | 'status' | 'paidAmount'>,
+    oldPledgeId?: string,
+    options?: RepledgeOptions
+): Promise<string> {
     if (!pledgeData.shopId) {
         throw new Error("Shop ID is required to create a pledge.");
     }
@@ -58,9 +102,8 @@ export async function addPledge(firestore: Firestore, pledgeData: Omit<Pledge, '
     }
 
     const shop = { ...shopDoc.data(), id: shopDoc.id } as Shop;
-
-    const { pledgeId: newPledgeId, pledgeNo } = await getNextPledgeId(firestore, shop);
-    const newPledgeRef = doc(firestore, 'pledges', newPledgeId);
+    const prefix = shop.prefix ? shop.prefix.toUpperCase() : shop.name.substring(0, 3).toUpperCase();
+    const pledgeCounterRef = doc(firestore, 'counters', `pledge_${shop.id}`);
 
     const sanitizedPledge: any = {};
     for (const [key, value] of Object.entries(pledgeData)) {
@@ -69,52 +112,210 @@ export async function addPledge(firestore: Firestore, pledgeData: Omit<Pledge, '
         }
     }
 
-    const newPledge: Pledge = {
-        ...sanitizedPledge,
-        id: newPledgeId,
-        pledgeNo,
-        status: 'ACTIVE',
-        paidAmount: 0,
-        interestPaid: 0,
-    };
+    const normalizedOldPledgeId = oldPledgeId ? oldPledgeId.trim() : '';
 
-    if (oldPledgeId) {
-        newPledge.isRepledge = true;
-        if (!newPledge.previousPledgeDocId) {
-            newPledge.previousPledgeDocId = oldPledgeId;
-        }
-        if (!newPledge.previousPledgeId) {
-            newPledge.previousPledgeId = oldPledgeId;
-        }
-        if (!newPledge.repledgeDate) {
-            newPledge.repledgeDate = new Date().toISOString();
-        }
+    // Fast path for non-repledge creation
+    if (!normalizedOldPledgeId) {
+        const { pledgeId: newPledgeId, pledgeNo } = await getNextPledgeId(firestore, shop);
+        const newPledgeRef = doc(firestore, 'pledges', newPledgeId);
+        const newPledge: Pledge = {
+            ...sanitizedPledge,
+            id: newPledgeId,
+            pledgeNo,
+            status: 'ACTIVE',
+            paidAmount: 0,
+            interestPaid: 0,
+        };
+
+        await setDoc(newPledgeRef, newPledge).catch(error => {
+            errorEmitter.emit('permission-error', new FirestorePermissionError({
+                path: newPledgeRef.path,
+                operation: 'create',
+                requestResourceData: newPledge,
+            }));
+            throw error;
+        });
+
+        return newPledgeId;
     }
 
-    await setDoc(newPledgeRef, newPledge).catch(error => {
-        errorEmitter.emit('permission-error', new FirestorePermissionError({
-            path: newPledgeRef.path,
-            operation: 'create',
-            requestResourceData: newPledge,
-        }));
-        // Re-throw the original error after emitting
+    // Repledge validation: ensure old pledge has not already been repledged
+    const existingByDocId = await getDocs(
+        query(collection(firestore, 'pledges'), where('previousPledgeDocId', '==', normalizedOldPledgeId))
+    );
+    if (!existingByDocId.empty) {
+        throw new Error(
+            `Pledge ${normalizedOldPledgeId} has already been repledged to ${existingByDocId.docs[0].id}.`
+        );
+    }
+    const existingByBizId = await getDocs(
+        query(collection(firestore, 'pledges'), where('previousPledgeId', '==', normalizedOldPledgeId))
+    );
+    if (!existingByBizId.empty) {
+        throw new Error(
+            `Pledge ${normalizedOldPledgeId} has already been repledged to ${existingByBizId.docs[0].id}.`
+        );
+    }
+
+    const recordSettlement = options?.recordSettlementPayment !== false;
+    const oldPledgeRef = doc(firestore, 'pledges', normalizedOldPledgeId);
+    const oldReceiptPrefix = recordSettlement ? extractReceiptPrefix(normalizedOldPledgeId) : '';
+    const receiptCounterRef = recordSettlement
+        ? doc(firestore, 'counters', `receipt_${oldReceiptPrefix}`)
+        : null;
+    const settlementPaymentRef = recordSettlement ? doc(collection(firestore, 'payments')) : null;
+    const seedLastId = recordSettlement
+        ? await seedReceiptCounterIfNeeded(firestore, oldReceiptPrefix, pledgeData.shopId)
+        : 0;
+
+    let createdNewPledgeId = '';
+    let createdSettlementPaymentId: string | null = null;
+
+    await runTransaction(firestore, async (transaction) => {
+        // ---- ALL READS FIRST ----
+        const [oldPledgeSnap, pledgeCounterSnap] = await Promise.all([
+            transaction.get(oldPledgeRef),
+            transaction.get(pledgeCounterRef),
+        ]);
+
+        if (!oldPledgeSnap.exists()) {
+            throw new Error(`Reference pledge ${normalizedOldPledgeId} not found.`);
+        }
+
+        const oldPledge = { ...oldPledgeSnap.data(), id: oldPledgeSnap.id } as Pledge;
+
+        if (oldPledge.shopId !== pledgeData.shopId) {
+            throw new Error(`Reference pledge ${normalizedOldPledgeId} belongs to a different shop.`);
+        }
+
+        if (oldPledge.status === 'CLOSED') {
+            const targetHint = oldPledge.repledgedToPledgeId
+                ? ` (already repledged to ${oldPledge.repledgedToPledgeId})`
+                : '';
+            throw new Error(`Reference pledge ${normalizedOldPledgeId} is already CLOSED${targetHint}.`);
+        }
+
+        const nextPledgeNo = pledgeCounterSnap.exists()
+            ? (Number(pledgeCounterSnap.data().lastId) || 0) + 1
+            : 1;
+        const newPledgeId = `${prefix}-${nextPledgeNo}`;
+        const newPledgeRef = doc(firestore, 'pledges', newPledgeId);
+        const nowIso = new Date().toISOString();
+
+        const oldLoanAmount = Number(oldPledge.loanAmount) || 0;
+        const oldPaidAmount = Number(oldPledge.paidAmount) || 0;
+        const oldInterestPaid = Number(oldPledge.interestPaid) || 0;
+        const outstandingPrincipal = Math.max(0, oldLoanAmount - oldPaidAmount);
+        const settlementInterestDue = Math.max(0, Number(options?.settlementInterestDue) || 0);
+        const settlementAdjustment = Number(options?.settlementAdjustment) || 0;
+        const settlementAmount = Math.max(
+            0,
+            parseFloat((outstandingPrincipal + settlementInterestDue + settlementAdjustment).toFixed(2))
+        );
+        const shouldCreatePayment = Boolean(
+            recordSettlement && receiptCounterRef && settlementPaymentRef && settlementAmount > 0
+        );
+
+        // Generate receipt number before any other writes (its internal helper reads first, then writes)
+        let generatedReceiptNumber = '';
+        if (shouldCreatePayment && receiptCounterRef && settlementPaymentRef) {
+            const receiptStore: ReceiptTransactionStore = {
+                getCounterLastId: async () => {
+                    const counterDoc = await transaction.get(receiptCounterRef);
+                    return counterDoc.exists() ? (Number(counterDoc.data().lastId) || 0) : 0;
+                },
+                hasReceiptLock: async (candidateReceipt: string) => {
+                    const lockDoc = await transaction.get(doc(firestore, 'receipt_numbers', candidateReceipt));
+                    return lockDoc.exists();
+                },
+                setCounterLastId: (targetPrefix: string, lastId: number) => {
+                    transaction.set(
+                        receiptCounterRef,
+                        { lastId, prefix: targetPrefix, updatedAt: nowIso },
+                        { merge: true }
+                    );
+                },
+                createReceiptLock: (candidateReceipt: string, metadata) => {
+                    transaction.set(doc(firestore, 'receipt_numbers', candidateReceipt), metadata);
+                },
+            };
+
+            const { receiptNumber } = await generateNextReceiptInTransaction(receiptStore, {
+                pledgeId: normalizedOldPledgeId,
+                paymentId: settlementPaymentRef.id,
+                shopId: oldPledge.shopId,
+                seedLastId,
+                nowIso,
+            });
+            generatedReceiptNumber = receiptNumber;
+        }
+
+        // ---- WRITES ----
+        transaction.set(pledgeCounterRef, { lastId: nextPledgeNo }, { merge: true });
+
+        const newPledge: Pledge = {
+            ...sanitizedPledge,
+            id: newPledgeId,
+            pledgeNo: nextPledgeNo,
+            status: 'ACTIVE',
+            paidAmount: 0,
+            interestPaid: 0,
+            isRepledge: true,
+            previousPledgeDocId: sanitizedPledge.previousPledgeDocId || normalizedOldPledgeId,
+            previousPledgeId: sanitizedPledge.previousPledgeId || normalizedOldPledgeId,
+            repledgeDate: sanitizedPledge.repledgeDate || nowIso,
+        };
+        transaction.set(newPledgeRef, newPledge);
+
+        const oldUpdates: Partial<Pledge> = {
+            status: 'CLOSED',
+            closedReason: 'REPLEDGED',
+            repledgedToPledgeId: newPledgeId,
+        };
+
+        if (oldPledge.bankCoverage && typeof oldPledge.bankCoverage === 'object') {
+            oldUpdates.bankCoverage = {
+                ...oldPledge.bankCoverage,
+                status: 'Released',
+            };
+        }
+
+        if (shouldCreatePayment && settlementPaymentRef) {
+            const interestComponent = Math.max(0, parseFloat((settlementAmount - outstandingPrincipal).toFixed(2)));
+            oldUpdates.paidAmount = oldPaidAmount + outstandingPrincipal;
+            if (interestComponent > 0) {
+                oldUpdates.interestPaid = oldInterestPaid + interestComponent;
+            }
+
+            const settlementPayment: Payment = {
+                id: settlementPaymentRef.id,
+                receiptNumber: generatedReceiptNumber,
+                pledgeId: normalizedOldPledgeId,
+                shopId: oldPledge.shopId,
+                ...(oldPledge.customerId !== undefined ? { customerId: oldPledge.customerId } : {}),
+                ...(oldPledge.customerName !== undefined ? { customerName: oldPledge.customerName } : {}),
+                paymentType: 'Settlement',
+                amount: settlementAmount,
+                adjustment: settlementAdjustment,
+                paymentDate: options?.settlementPaymentDate || nowIso,
+                notes: `Repledge settlement into ${newPledgeId}`,
+            };
+            transaction.set(settlementPaymentRef, settlementPayment);
+            createdSettlementPaymentId = settlementPaymentRef.id;
+        }
+
+        transaction.update(oldPledgeRef, oldUpdates);
+        createdNewPledgeId = newPledgeId;
+    }).catch(error => {
+        console.error('Repledge transaction failed:', error);
         throw error;
     });
 
-    // If this is a repledge, close the old one
-    if (oldPledgeId) {
-        const oldPledgeRef = doc(firestore, 'pledges', oldPledgeId);
-        try {
-            await updateDoc(oldPledgeRef, { status: 'CLOSED' });
-        } catch (error) {
-            console.warn(`Failed to close old pledge ${oldPledgeId}:`, error);
-            // We don't throw here, as the primary operation (creating the new pledge) succeeded.
-            // We can log this for monitoring.
-        }
+    if (createdSettlementPaymentId && options?.onSettlementCreated) {
+        options.onSettlementCreated(createdSettlementPaymentId);
     }
 
-
-    return newPledgeId;
+    return createdNewPledgeId;
 }
 
 export async function clearAllPledges(firestore: Firestore, shopId: string) {
@@ -152,27 +353,14 @@ export async function addPaymentAndUpdatePledge(
 
     // If the prefix counter has not been initialized yet, best-effort seed from existing receipt numbers.
     // Scope by shopId when available to match shop-scoped Firestore rules and composite index (shopId, receiptNumber).
-    let seedLastId = 0;
+    let pledgeShopId = '';
     try {
-        const counterSnap = await getDoc(counterRef);
-        if (!counterSnap.exists()) {
-            const pledgeSnap = await getDoc(pledgeRef);
-            const pledgeShopId = pledgeSnap.exists() ? (pledgeSnap.data() as Pledge).shopId : '';
-            const constraints = [
-                ...(pledgeShopId ? [where('shopId', '==', pledgeShopId)] : []),
-                where('receiptNumber', '>=', `${prefix}-`),
-                where('receiptNumber', '<=', `${prefix}-\uf8ff`),
-            ];
-            const existingPrefixQuery = query(collection(firestore, 'payments'), ...constraints);
-            const existingPrefixSnap = await getDocs(existingPrefixQuery);
-            const existingReceipts = existingPrefixSnap.docs.map(
-                (d) => (d.data() as Payment).receiptNumber
-            );
-            seedLastId = getNextSequenceFromExisting(prefix, existingReceipts, 0) - 1;
-        }
-    } catch (seedError) {
-        console.warn('Could not pre-seed receipt counter from existing payments:', seedError);
+        const pledgeSnap = await getDoc(pledgeRef);
+        pledgeShopId = pledgeSnap.exists() ? (pledgeSnap.data() as Pledge).shopId : '';
+    } catch (err) {
+        console.warn('Could not read pledge shopId for receipt counter seeding:', err);
     }
+    const seedLastId = await seedReceiptCounterIfNeeded(firestore, prefix, pledgeShopId);
 
     await runTransaction(firestore, async (transaction) => {
         const pledgeDoc = await transaction.get(pledgeRef);
@@ -211,6 +399,7 @@ export async function addPaymentAndUpdatePledge(
             // Auto-close on settlement or if fully paid
             if (paymentData.paymentType === 'Settlement' || newPaidAmount >= loanAmount) {
                 updates.status = 'CLOSED';
+                updates.closedReason = 'SETTLED';
                 if (pledge.bankCoverage && typeof pledge.bankCoverage === 'object') {
                     updates.bankCoverage = {
                         ...pledge.bankCoverage,
