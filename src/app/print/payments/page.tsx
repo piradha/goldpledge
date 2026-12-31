@@ -295,6 +295,9 @@ function PrintPaymentsBatchContent() {
                         <div>
                             8.5&quot; × 14&quot; (each 4.25&quot; × 7&quot;) · Starting at Section {startSlotInfo.number} ({startSlotInfo.label})
                         </div>
+                        <div className="text-amber-800 font-medium mt-0.5">
+                            Print settings: Paper size Legal · Pages per sheet: 1 · Scale: 100%
+                        </div>
                         {missingCount > 0 && (
                             <div className="text-amber-700 font-medium mt-0.5">
                                 Note: {missingCount} selected receipt{missingCount === 1 ? '' : 's'} could not be loaded and {missingCount === 1 ? 'was' : 'were'} skipped.

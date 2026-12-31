@@ -85,12 +85,22 @@ export function LegalPrintStyles() {
         html, body {
           width: 8.5in !important;
           height: auto !important;
+          min-height: 0 !important;
           margin: 0 !important;
           padding: 0 !important;
           background: #ffffff !important;
           background-image: none !important;
+          color: #000000 !important;
+          overflow: visible !important;
+          -webkit-font-smoothing: auto !important;
+          -moz-osx-font-smoothing: auto !important;
+          text-rendering: geometricPrecision !important;
           -webkit-print-color-adjust: exact !important;
           print-color-adjust: exact !important;
+        }
+        [data-radix-toast-viewport],
+        [role="region"][aria-label*="Notifications"] {
+          display: none !important;
         }
         .legal-print-wrapper {
           background: #ffffff !important;
@@ -128,9 +138,9 @@ interface LegalQuadrantSheetProps {
 }
 
 const DIVIDER_BORDER_CLASSES: Record<QuadrantSlot, string> = {
-  0: 'border-r border-b border-dashed border-neutral-400 print:border-neutral-600',
-  1: 'border-b border-dashed border-neutral-400 print:border-neutral-600',
-  2: 'border-r border-dashed border-neutral-400 print:border-neutral-600',
+  0: 'border-r border-b border-dashed border-neutral-400 print:border-black',
+  1: 'border-b border-dashed border-neutral-400 print:border-black',
+  2: 'border-r border-dashed border-neutral-400 print:border-black',
   3: '',
 };
 

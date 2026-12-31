@@ -132,6 +132,9 @@ function PrintPaymentContent() {
                         <div>
                             Each section: 4.25&quot; × 7&quot; · Printing in Section {currentSlotInfo.number} ({currentSlotInfo.label})
                         </div>
+                        <div className="text-amber-800 font-medium mt-0.5">
+                            Print settings: Paper size Legal · Pages per sheet: 1 · Scale: 100%
+                        </div>
                     </div>
                 </div>
 
