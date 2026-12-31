@@ -13,6 +13,7 @@ interface PaymentReceiptProps {
     shop: Shop;
     scheme?: Scheme | null;
     allPayments?: Payment[];
+    copyLabel?: 'ORIGINAL' | 'DUPLICATE';
 }
 
 const formatIndianCurrency = (num: number) => {
@@ -32,7 +33,7 @@ const formatReceiptDate = (dateValue?: string) => {
 };
 
 export const PaymentReceipt = React.forwardRef<HTMLDivElement, PaymentReceiptProps>((props, ref) => {
-    const { payment, pledge, customer, shop, scheme, allPayments } = props;
+    const { payment, pledge, customer, shop, scheme, allPayments, copyLabel } = props;
 
     if (!payment || !pledge || !customer || !shop) {
         return <div ref={ref} className="p-8 text-center text-red-500">Missing data to generate receipt.</div>;
@@ -69,7 +70,7 @@ export const PaymentReceipt = React.forwardRef<HTMLDivElement, PaymentReceiptPro
                 </div>
 
                 <div className="text-center text-sm font-bold border-y-2 border-black py-1.5 tracking-wider text-black">
-                    PAYMENT RECEIPT
+                    PAYMENT RECEIPT{copyLabel ? ` — ${copyLabel}` : ''}
                 </div>
 
                 {/* Details */}

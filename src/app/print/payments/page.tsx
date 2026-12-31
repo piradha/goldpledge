@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useFirebase } from '@/firebase';
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
@@ -8,13 +8,25 @@ import { Customer, Payment, Pledge, Scheme, Shop } from '@/lib/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { PaymentReceipt } from '@/app/(app)/pledges/payment-receipt';
 import {
+    LegalPaperMode,
     LegalPrintStyles,
     LegalQuadrantSheet,
+    PaperModeSelector,
     QuadrantSelector,
     QuadrantSlot,
     QUADRANT_SLOTS,
+    QuarterLegalPrintStyles,
+    QuarterLegalSheet,
     chunkIntoLegalSheets,
+    clearUsedQuadrantSlots,
+    getLastSheetUsedSlots,
+    getNextAvailableQuadrantSlot,
+    loadLegalPaperMode,
+    loadUsedQuadrantSlots,
+    parseLegalPaperMode,
     parseQuadrantSlot,
+    saveLegalPaperMode,
+    saveUsedQuadrantSlots,
 } from '@/app/(app)/pledges/legal-quadrant-sheet';
 
 interface ResolvedReceiptEntry {
@@ -40,16 +52,67 @@ function PrintPaymentsBatchContent() {
 
     const idsParam = searchParams.get('ids') || '';
     const startSlotParam = searchParams.get('startSlot');
+    const modeParam = searchParams.get('mode');
 
+    const [paperMode, setPaperMode] = useState<LegalPaperMode>(() => {
+        const parsedMode = parseLegalPaperMode(modeParam);
+        if (parsedMode) return parsedMode;
+        if (startSlotParam) return 'full';
+        return 'quarter';
+    });
     const [startSlot, setStartSlot] = useState<QuadrantSlot>(() =>
         parseQuadrantSlot(startSlotParam)
     );
+    const [usedSlots, setUsedSlots] = useState<QuadrantSlot[]>([]);
+    const [showCutLines, setShowCutLines] = useState(true);
+
+    const paperModeRef = useRef<LegalPaperMode>(paperMode);
+    const startSlotRef = useRef<QuadrantSlot>(startSlot);
+    const entryCountRef = useRef<number>(0);
+    paperModeRef.current = paperMode;
+    startSlotRef.current = startSlot;
 
     useEffect(() => {
+        const parsedMode = parseLegalPaperMode(modeParam);
+        if (parsedMode) {
+            setPaperMode(parsedMode);
+        } else if (startSlotParam) {
+            setPaperMode('full');
+        } else {
+            setPaperMode(loadLegalPaperMode());
+        }
+
+        const stored = loadUsedQuadrantSlots();
+        setUsedSlots(stored);
         if (startSlotParam) {
             setStartSlot(parseQuadrantSlot(startSlotParam));
+        } else if (stored.length > 0) {
+            setStartSlot(getNextAvailableQuadrantSlot(stored));
         }
-    }, [startSlotParam]);
+    }, [startSlotParam, modeParam]);
+
+    useEffect(() => {
+        const handleAfterPrint = () => {
+            if (paperModeRef.current !== 'full') return;
+            if (entryCountRef.current <= 0) return;
+            const nextUsed = getLastSheetUsedSlots(entryCountRef.current, startSlotRef.current);
+            setUsedSlots(nextUsed);
+            saveUsedQuadrantSlots(nextUsed);
+        };
+        window.addEventListener('afterprint', handleAfterPrint);
+        return () => window.removeEventListener('afterprint', handleAfterPrint);
+    }, []);
+
+    const handlePaperModeChange = useCallback((nextMode: LegalPaperMode) => {
+        setPaperMode(nextMode);
+        saveLegalPaperMode(nextMode);
+    }, []);
+
+    const handleResetSheet = useCallback(() => {
+        clearUsedQuadrantSlots();
+        setUsedSlots([]);
+        setStartSlot(0);
+    }, []);
 
     const paymentIds = useMemo(() => {
         const seen = new Set<string>();
@@ -244,6 +307,7 @@ function PrintPaymentsBatchContent() {
         () => chunkIntoLegalSheets(entries, startSlot),
         [entries, startSlot]
     );
+    entryCountRef.current = entries.length;
 
     if (isUserLoading || isLoadingData) {
         return <PrintBatchSkeleton />;
@@ -273,14 +337,19 @@ function PrintPaymentsBatchContent() {
         );
     }
 
+    const isQuarterMode = paperMode === 'quarter';
     const startSlotInfo = QUADRANT_SLOTS[startSlot];
 
     return (
-        <div className="legal-print-wrapper min-h-screen bg-neutral-100 text-black p-4 flex flex-col items-center gap-6 print:block print:bg-white print:p-0 print:min-h-0">
-            <LegalPrintStyles />
+        <div
+            className={`${
+                isQuarterMode ? 'quarter-legal-print-wrapper' : 'legal-print-wrapper'
+            } min-h-screen bg-neutral-100 text-black p-4 flex flex-col items-center gap-6 print:block print:bg-white print:p-0 print:min-h-0`}
+        >
+            {isQuarterMode ? <QuarterLegalPrintStyles /> : <LegalPrintStyles />}
 
-            <div className="w-full max-w-[8.5in] rounded-lg border border-neutral-300 bg-white p-3 shadow-sm flex flex-wrap items-center justify-between gap-3 print:hidden">
-                <div className="flex flex-wrap items-center gap-3">
+            <div className="w-full max-w-[8.5in] rounded-lg border border-neutral-300 bg-white p-3 shadow-sm flex flex-col gap-2.5 print:hidden">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                     <button
                         type="button"
                         onClick={() => window.print()}
@@ -288,63 +357,115 @@ function PrintPaymentsBatchContent() {
                     >
                         Print {entries.length} Receipt{entries.length === 1 ? '' : 's'}
                     </button>
-                    <div className="text-xs text-neutral-600 leading-snug">
-                        <div className="font-semibold text-neutral-900">
-                            Legal Paper — 4 per Sheet ({sheets.length} Sheet{sheets.length === 1 ? '' : 's'})
-                        </div>
-                        <div>
-                            8.5&quot; × 14&quot; (each 4.25&quot; × 7&quot;) · Starting at Section {startSlotInfo.number} ({startSlotInfo.label})
-                        </div>
-                        <div className="text-amber-800 font-medium mt-0.5">
-                            Print settings: Paper size Legal · Pages per sheet: 1 · Scale: 100%
-                        </div>
-                        {missingCount > 0 && (
-                            <div className="text-amber-700 font-medium mt-0.5">
-                                Note: {missingCount} selected receipt{missingCount === 1 ? '' : 's'} could not be loaded and {missingCount === 1 ? 'was' : 'were'} skipped.
-                            </div>
-                        )}
-                    </div>
+
+                    <PaperModeSelector value={paperMode} onChange={handlePaperModeChange} />
                 </div>
 
-                <QuadrantSelector
-                    value={startSlot}
-                    onChange={setStartSlot}
-                    title="Start Section:"
-                />
+                {!isQuarterMode && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-200 pt-2">
+                        <QuadrantSelector
+                            value={startSlot}
+                            onChange={setStartSlot}
+                            title="Start Section:"
+                            usedSlots={usedSlots}
+                            onResetSheet={handleResetSheet}
+                        />
+                        <label className="flex items-center gap-1.5 text-xs text-neutral-700 cursor-pointer select-none whitespace-nowrap">
+                            <input
+                                type="checkbox"
+                                checked={showCutLines}
+                                onChange={(e) => setShowCutLines(e.target.checked)}
+                                className="h-3.5 w-3.5 accent-black"
+                            />
+                            <span>Print cut lines</span>
+                        </label>
+                    </div>
+                )}
+
+                <div className="text-xs text-neutral-600 leading-snug border-t border-neutral-200 pt-2">
+                    {isQuarterMode ? (
+                        <>
+                            <div className="font-semibold text-neutral-900">
+                                Pre-cut 1/4 Legal Sheets — 4.25&quot; × 7&quot; ({entries.length} Sheet{entries.length === 1 ? '' : 's'}, 1 receipt each)
+                            </div>
+                            <div className="text-amber-800 font-medium mt-0.5">
+                                Print settings: Custom paper size 4.25&quot; × 7&quot; (108 × 178 mm) · Pages per sheet: 1 · Scale: 100%
+                            </div>
+                        </>
+                    ) : (
+                        <>
+                            <div className="font-semibold text-neutral-900">
+                                Legal Paper — 4 per Sheet ({sheets.length} Sheet{sheets.length === 1 ? '' : 's'}) · Starting at Section {startSlotInfo.number} ({startSlotInfo.label})
+                            </div>
+                            <div className="text-amber-800 font-medium mt-0.5">
+                                Print settings: Paper size Legal · Pages per sheet: 1 · Scale: 100%
+                            </div>
+                            <div className="text-neutral-500 mt-0.5">
+                                {usedSlots.length > 0
+                                    ? `Already printed on first sheet: Section ${usedSlots.map((s) => s + 1).join(', ')}. Re-feed the same Legal sheet the same way up.`
+                                    : 'Select any start section to reuse a partially printed Legal sheet.'}
+                            </div>
+                        </>
+                    )}
+                    {missingCount > 0 && (
+                        <div className="text-amber-700 font-medium mt-0.5">
+                            Note: {missingCount} selected receipt{missingCount === 1 ? '' : 's'} could not be loaded and {missingCount === 1 ? 'was' : 'were'} skipped.
+                        </div>
+                    )}
+                </div>
             </div>
 
-            {sheets.map((sheetEntries, sheetIndex) => {
-                const slots: [React.ReactNode, React.ReactNode, React.ReactNode, React.ReactNode] = [
-                    null,
-                    null,
-                    null,
-                    null,
-                ];
-                sheetEntries.forEach((entry, idx) => {
-                    if (entry) {
-                        slots[idx] = (
-                            <PaymentReceipt
-                                key={entry.payment.id}
-                                payment={entry.payment}
-                                pledge={entry.pledge}
-                                customer={entry.customer}
-                                shop={entry.shop}
-                                scheme={entry.scheme}
-                                allPayments={entry.allPayments}
-                            />
-                        );
-                    }
-                });
+            {isQuarterMode
+                ? entries.map((entry, idx) => (
+                      <QuarterLegalSheet
+                          key={entry.payment.id}
+                          sheetNumber={idx + 1}
+                          totalSheets={entries.length}
+                      >
+                          <PaymentReceipt
+                              payment={entry.payment}
+                              pledge={entry.pledge}
+                              customer={entry.customer}
+                              shop={entry.shop}
+                              scheme={entry.scheme}
+                              allPayments={entry.allPayments}
+                          />
+                      </QuarterLegalSheet>
+                  ))
+                : sheets.map((sheetEntries, sheetIndex) => {
+                      const slots: [React.ReactNode, React.ReactNode, React.ReactNode, React.ReactNode] = [
+                          null,
+                          null,
+                          null,
+                          null,
+                      ];
+                      sheetEntries.forEach((entry, idx) => {
+                          if (entry) {
+                              slots[idx] = (
+                                  <PaymentReceipt
+                                      key={entry.payment.id}
+                                      payment={entry.payment}
+                                      pledge={entry.pledge}
+                                      customer={entry.customer}
+                                      shop={entry.shop}
+                                      scheme={entry.scheme}
+                                      allPayments={entry.allPayments}
+                                  />
+                              );
+                          }
+                      });
 
-                return (
-                    <LegalQuadrantSheet
-                        key={sheetIndex}
-                        slots={slots}
-                        sheetNumber={sheetIndex + 1}
-                        totalSheets={sheets.length}
-                    />
-                );
-            })}
+                      return (
+                          <LegalQuadrantSheet
+                              key={sheetIndex}
+                              slots={slots}
+                              sheetNumber={sheetIndex + 1}
+                              totalSheets={sheets.length}
+                              usedSlots={sheetIndex === 0 ? usedSlots : []}
+                              showCutLines={showCutLines}
+                          />
+                      );
+                  })}
         </div>
     );
 }
